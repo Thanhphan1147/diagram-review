@@ -1402,20 +1402,10 @@ a {
   .work:not(.has-selection) .panel {
     display: none;
   }
+  /* Under the canvas, in normal flow: the panel never covers the diagram. */
   .work.has-selection .panel {
     display: block;
-    position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
-    z-index: 40;
-    max-height: 64dvh;
-    overflow-y: auto;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface);
-    box-shadow: var(--shadow-float);
+    min-height: 0;
   }
   .note-textarea {
     font-size: 16px;

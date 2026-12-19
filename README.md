@@ -29,7 +29,8 @@ no other runtime dependencies.
   the element's ancestor breadcrumb (jump to any parent in one click) and the
   notes written on that element. An element with notes carries a small count
   badge on the canvas. On wide screens the panel is a rail beside the canvas;
-  below 980px it opens as a bottom sheet for the selected element.
+  below 980px it opens under the canvas in normal flow (it never covers the
+  diagram) and scrolls into view when an element is selected.
 - **Notes.** Selecting an element shows its existing annotations and an
   **Add annotation** button; notes can be edited and deleted from the panel
   (delete asks for confirmation). One note type, bound to one element of one
@@ -38,10 +39,11 @@ no other runtime dependencies.
 - **Versions.** A version strip on the viewer and a History sheet; an older
   version opens read-only with a banner and a link back to head.
 - **Ready for review.** On the head version a **Ready for review** button marks
-  it as waiting for the agent to pick up (a positive pill plus the time shows
-  until something clears it). Marking is head-only and idempotent; the list row
-  shows a Ready pill too. There is deliberately no un-ready button — a new
-  version, a rollback or another registration clears the flag.
+  it as waiting for the agent to pick up; while marked, a positive pill, a
+  **Not ready** button and the time show, and the list row shows a Ready pill.
+  Marking and un-marking are head-only and idempotent. Adding a new note, a new
+  version, a rollback or another registration clears the ready flag (editing or
+  deleting an existing note does not).
 - **Agent versions.** `POST /api/diagrams/:slug/versions` registers the next
   version on top of `baseId` (must be the head, or `409 version_conflict`),
   keeping element ids, storing a short note and clearing the ready flag. An
@@ -99,17 +101,18 @@ fromNote, to, reason, by }`, stored oldest first.
 ## API
 
 - `GET /api/health` → `{ ok, diagrams }`
-- `GET /api/diagrams` → `{ diagrams: [{ slug, title, head, versionCount, elementCount, annotationCount, updatedAt }] }`
+- `GET /api/diagrams` → `{ diagrams: [{ slug, title, head, ready, versionCount, elementCount, annotationCount, updatedAt }] }`
 - `POST /api/diagrams` `{ title, model: { elements }, slug?, note? }` → `201 { diagram }` | `400 invalid_model` / `invalid_title` / `invalid_slug` | `409 slug_taken`
 - `GET /api/diagrams/:slug` → `{ diagram }` with its versions
-- `GET /api/diagrams/:slug/content?version=vN|head` → `{ slug, title, version, model }` | `404 diagram_not_found` / `version_not_found`
+- `GET /api/diagrams/:slug/content?version=vN|head` → `{ slug, title, version, model, ready, readyAt }` (ready only on the head) | `404 diagram_not_found` / `version_not_found`
 - `GET /api/diagrams/:slug/versions` → `{ slug, title, versions }` (newest first)
 - `GET /api/diagrams/:slug/annotations?version=vN|head` → `{ slug, version, isHead, annotations: [...] }` (oldest first)
-- `POST /api/diagrams/:slug/annotations` `{ elementId, comment, versionId? }` → `201 { annotation }` | `400 invalid_element` / `invalid_comment` / `invalid_request` | `409 version_not_head`
+- `POST /api/diagrams/:slug/annotations` `{ elementId, comment, versionId? }` → `201 { annotation }` (clears the ready flag on the head) | `400 invalid_element` / `invalid_comment` / `invalid_request` | `409 version_not_head`
 - `PATCH /api/diagrams/:slug/annotations/:id` `{ comment }` → `{ annotation }` | `404 annotation_not_found` | `409 version_not_head`
 - `DELETE /api/diagrams/:slug/annotations/:id` → `{ deleted, versionId, elementId }` | `404 annotation_not_found` | `409 version_not_head`
 - `GET /api/diagrams/:slug/ready` → `{ slug, ready, readyAt, headVersionId, annotationCount }` with `Cache-Control: no-store` and an `ETag`; a matching `If-None-Match` answers `304`. This is the poll an agent makes.
 - `POST /api/diagrams/:slug/ready` `{ versionId? }` → the ready shape | `409 version_conflict` (not the head) | `404 version_not_found` | `400 invalid_version` / `invalid_request`
+- `DELETE /api/diagrams/:slug/ready` → the ready shape with `ready: false` (idempotent) | `404 diagram_not_found`
 - `POST /api/diagrams/:slug/versions` `{ baseId, model, note? }` → `201 { version, diagram }` + `Location …/content?version=vN` | `409 version_conflict` (stale base; the message names the head) | `422 cannot_register` (invalid or identical model) | `400 invalid_version` / `invalid_model` / `invalid_note` / `invalid_request`
 - `POST /api/diagrams/:slug/rollbacks` `{ versionId?, toVersionId, reason }` → `201 { event, diagram }` + `Location …/content?version=<to>` | `409 version_conflict` (stale `versionId`) | `404 version_not_found` | `422 cannot_rollback` (target is already head) / `invalid_reason` (too long) | `400 invalid_rollback` / `invalid_reason` / `invalid_request`
 - `GET /api/diagrams/:slug/events` → `{ slug, events }` oldest first
@@ -137,6 +140,8 @@ curl -s $BASE/api/diagrams/$SLUG/ready
 
 # 2. Reviewer marks the head ready (from the UI, or:)
 curl -s -X POST $BASE/api/diagrams/$SLUG/ready -H 'Content-Type: application/json' -d '{"versionId":"v2"}'
+# ... and takes it back out of the queue (or add a note — that clears it too):
+curl -s -X DELETE $BASE/api/diagrams/$SLUG/ready
 
 # 3. Agent reads the head model and its notes
 HEAD=$(curl -s $BASE/api/diagrams/$SLUG | python3 -c 'import sys,json; print(json.load(sys.stdin)["diagram"]["head"])')

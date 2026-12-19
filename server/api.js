@@ -77,6 +77,10 @@ export function createApiRouter(store) {
     res.json(store.markReady(req.params.slug, req.body ?? {}));
   }));
 
+  r.delete('/diagrams/:slug/ready', wrap((req, res) => {
+    res.json(store.unmarkReady(req.params.slug));
+  }));
+
   // Agent versions: 201 { version, diagram } + Location of the new content.
   r.post('/diagrams/:slug/versions', wrap((req, res) => {
     const { version, diagram } = store.registerAgentVersion(req.params.slug, req.body ?? {});

@@ -385,6 +385,8 @@ export function createStore({ samplesDir, dataDir }) {
     const annotation = { id, versionId: version.id, elementId: body.elementId, comment, createdAt: now, updatedAt: now };
     data.annotations.push(annotation);
     writeAnnotations(slug, data);
+    // A new note is new feedback for the agent: the head is no longer ready.
+    if (meta.readyAt) meta.readyAt = null;
     writeJson(metaPath(slug), meta);
     return { annotation };
   }
@@ -466,6 +468,16 @@ export function createStore({ samplesDir, dataDir }) {
     // Idempotent: marking an already-ready head keeps the original timestamp.
     if (!meta.readyAt) {
       meta.readyAt = stamp();
+      writeJson(metaPath(slug), meta);
+    }
+    return readyView(meta);
+  }
+
+  // The reviewer takes the head back out of the queue. Idempotent, like marking.
+  function unmarkReady(slug) {
+    const meta = requireMeta(slug);
+    if (meta.readyAt) {
+      meta.readyAt = null;
       writeJson(metaPath(slug), meta);
     }
     return readyView(meta);
@@ -656,6 +668,7 @@ export function createStore({ samplesDir, dataDir }) {
     deleteAnnotation,
     getReady,
     markReady,
+    unmarkReady,
     registerAgentVersion,
     rollback,
     getEvents,

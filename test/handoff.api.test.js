@@ -74,6 +74,25 @@ test('ready endpoint: tiny JSON with no-store + ETag, 304 on revalidation, ETag 
     assert.notEqual(etag2, etag);
     assert.equal((await res.json()).ready, true);
 
+    res = await send(s.base, 'POST', '/api/diagrams/seed/annotations', { elementId: 'start', comment: 'new feedback' });
+    assert.equal(res.status, 201);
+    res = await fetch(`${s.base}/api/diagrams/seed/ready`);
+    let noteReady = await res.json();
+    assert.equal(noteReady.ready, false, 'a new note clears the ready flag');
+    assert.equal(noteReady.annotationCount, 1);
+
+    res = await send(s.base, 'POST', '/api/diagrams/seed/ready', { versionId: 'v1' });
+    assert.equal((await res.json()).ready, true);
+    res = await send(s.base, 'DELETE', '/api/diagrams/seed/ready');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { slug: 'seed', ready: false, readyAt: null, headVersionId: 'v1', annotationCount: 1 });
+    res = await send(s.base, 'DELETE', '/api/diagrams/seed/ready');
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).ready, false, 'DELETE /ready is idempotent');
+    res = await send(s.base, 'DELETE', '/api/diagrams/missing/ready');
+    assert.equal(res.status, 404);
+    assert.equal((await res.json()).error.code, 'diagram_not_found');
+
     res = await send(s.base, 'POST', '/api/diagrams/seed/ready', { versionId: 'v2' });
     assert.equal(res.status, 404);
     assert.equal((await res.json()).error.code, 'version_not_found');

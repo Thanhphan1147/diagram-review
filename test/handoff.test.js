@@ -93,10 +93,47 @@ test('registerAgentVersion writes vN+1 on top of baseId and clears ready', () =>
   assert.equal(snapshot.elements[0].text, 'Parent, revised');
   assert.equal(snapshot.elements[1].id, 'c', 'element ids are kept');
   assert.deepEqual(versionFiles(dataDir), ['v1.json', 'v2.json']);
-  // Annotations do not clear the ready flag; they are notes about the snapshot.
+  // A new note is new feedback, so it clears the ready flag; the snapshot and
+  // the note itself are untouched.
   store.markReady('demo');
   store.createAnnotation('demo', { elementId: 'c', comment: 'after ready' });
-  assert.equal(store.getReady('demo').ready, true);
+  assert.equal(store.getReady('demo').ready, false);
+  assert.equal(store.getReady('demo').readyAt, null);
+  assert.deepEqual(diagramSummary(store), { head: 'v2', ready: false, versionCount: 2 });
+});
+
+function diagramSummary(store) {
+  const d = store.getDiagram('demo').diagram;
+  return { head: d.head, ready: d.ready, versionCount: d.versionCount };
+}
+
+test('unmarkReady takes the head back out of the queue, idempotently', () => {
+  const { store } = makeStore();
+  assert.equal(store.unmarkReady('demo').ready, false, 'already not ready: a no-op');
+  store.markReady('demo');
+  const after = store.unmarkReady('demo');
+  assert.deepEqual(after, { slug: 'demo', ready: false, readyAt: null, headVersionId: 'v1', annotationCount: 0 });
+  assert.equal(store.getReady('demo').ready, false);
+  assert.equal(store.unmarkReady('demo').ready, false, 'second unmark is a no-op');
+  assert.equal(store.getDiagram('demo').diagram.versionCount, 1, 'no version is touched by unmarkReady');
+  assert.throws(() => store.unmarkReady('missing'), (e) => e.status === 404 && e.code === 'diagram_not_found');
+});
+
+test('adding a note clears ready; editing or deleting a note does not', () => {
+  const { store } = makeStore();
+  store.markReady('demo');
+  const added = store.createAnnotation('demo', { elementId: 'p', comment: 'one' });
+  assert.equal(store.getReady('demo').ready, false, 'a new note un-readies the head');
+
+  store.markReady('demo');
+  const readyAt = store.getReady('demo').readyAt;
+  store.updateAnnotation('demo', added.annotation.id, { comment: 'one, edited' });
+  assert.equal(store.getReady('demo').ready, true, 'editing an existing note does not un-ready');
+  assert.equal(store.getReady('demo').readyAt, readyAt);
+  store.deleteAnnotation('demo', added.annotation.id);
+  assert.equal(store.getReady('demo').ready, true, 'deleting a note does not un-ready');
+  store.createAnnotation('demo', { elementId: 'c', comment: 'new feedback' });
+  assert.equal(store.getReady('demo').ready, false, 'the next new note does');
 });
 
 test('registerAgentVersion validation: 400s, stale base 409, invalid or identical model 422, nothing written', () => {
