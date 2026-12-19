@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validateModel, ModelError, LIMITS } from '../server/model.js';
+
+const box = (over = {}) => ({ id: 'a', kind: 'box', x: 0, y: 0, width: 100, height: 60, ...over });
+const text = (over = {}) => ({ id: 't', kind: 'text', x: 0, y: 0, width: 200, text: 'hello', ...over });
+
+test('a valid model normalizes: defaults tone, keeps box text optional', () => {
+  const model = validateModel({ elements: [box({ text: undefined }), text({ height: 40 })] });
+  assert.equal(model.elements.length, 2);
+  assert.deepEqual(model.elements[0], { id: 'a', kind: 'box', x: 0, y: 0, width: 100, height: 60, text: '', tone: 'neutral' });
+  assert.deepEqual(model.elements[1], { id: 't', kind: 'text', x: 0, y: 0, width: 200, height: 40, text: 'hello', tone: 'neutral' });
+});
+
+test('children may name a box parent; nested positions and tones are kept', () => {
+  const model = validateModel({
+    elements: [box({ id: 'p', text: 'Parent' }), box({ id: 'c', parentId: 'p', x: 12, y: 34, tone: 'accent' })],
+  });
+  assert.equal(model.elements[1].parentId, 'p');
+  assert.equal(model.elements[1].tone, 'accent');
+});
+
+test('rejects duplicate ids, bad ids and unknown fields', () => {
+  assert.throws(() => validateModel({ elements: [box(), box()] }), /already used/);
+  assert.throws(() => validateModel({ elements: [box({ id: 'bad id' })] }), /\.id must be/);
+  assert.throws(() => validateModel({ elements: [box({ colour: 'red' })] }), /unknown field "colour"/);
+  assert.throws(() => validateModel({ elements: [], extra: 1 }), /unknown field "extra"/);
+});
+
+test('rejects missing or out-of-range geometry and bad kinds', () => {
+  assert.throws(() => validateModel({ elements: [box({ width: 0 })] }), /width must be greater than 0/);
+  assert.throws(() => validateModel({ elements: [box({ height: undefined })] }), /height must be a finite number/);
+  assert.throws(() => validateModel({ elements: [box({ kind: 'circle' })] }), /kind must be/);
+  assert.throws(() => validateModel({ elements: [box({ x: LIMITS.maxCoord + 1 })] }), /x must be at most/);
+  assert.throws(() => validateModel({ elements: [text({ text: '   ' })] }), /text is required for a text element/);
+  assert.throws(() => validateModel({ elements: [box({ tone: 'loud' })] }), /tone must be one of/);
+});
+
+test('rejects dangling parents, text parents, self-parents and cycles', () => {
+  assert.throws(() => validateModel({ elements: [box({ parentId: 'nope' })] }), /does not match any element/);
+  assert.throws(
+    () => validateModel({ elements: [text({ id: 'p' }), box({ id: 'c', parentId: 'p' })] }),
+    /is a text element; only a box can be a parent/,
+  );
+  assert.throws(() => validateModel({ elements: [box({ id: 'a', parentId: 'a' })] }), /cannot be its own parent/);
+  assert.throws(
+    () =>
+      validateModel({
+        elements: [box({ id: 'a', parentId: 'b' }), box({ id: 'b', parentId: 'a' })],
+      }),
+    /parent cycle/,
+  );
+});
+
+test('rejects models over the caps', () => {
+  const many = Array.from({ length: LIMITS.maxElements + 1 }, (_, i) => box({ id: `e${i}` }));
+  assert.throws(() => validateModel({ elements: many }), /the limit is 500/);
+  assert.throws(() => validateModel({ elements: [box({ text: 'x'.repeat(LIMITS.maxText + 1) })] }), /longer than 2000/);
+  assert.throws(() => validateModel({ elements: [] }), /at least one element/);
+});
+
+test('non-object models are rejected with ModelError', () => {
+  for (const bad of [null, undefined, [], 'x', { elements: 'no' }]) {
+    assert.throws(() => validateModel(bad), ModelError);
+  }
+});

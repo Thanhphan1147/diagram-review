@@ -1,0 +1,81 @@
+{
+  "slug": "annotation-record",
+  "title": "Annotation record",
+  "model": {
+    "elements": [
+      {
+        "id": "record",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 760,
+        "height": 332,
+        "tone": "neutral",
+        "text": "Annotation"
+      },
+      {
+        "id": "note",
+        "kind": "box",
+        "parentId": "record",
+        "x": 24,
+        "y": 56,
+        "width": 340,
+        "height": 112,
+        "tone": "accent",
+        "text": "Element note"
+      },
+      {
+        "id": "note-fields",
+        "kind": "text",
+        "parentId": "note",
+        "x": 16,
+        "y": 44,
+        "width": 308,
+        "tone": "neutral",
+        "text": "id, versionId, elementId, comment"
+      },
+      {
+        "id": "version",
+        "kind": "box",
+        "parentId": "record",
+        "x": 396,
+        "y": 56,
+        "width": 340,
+        "height": 112,
+        "tone": "muted",
+        "text": "Version"
+      },
+      {
+        "id": "version-fields",
+        "kind": "text",
+        "parentId": "version",
+        "x": 16,
+        "y": 44,
+        "width": 308,
+        "tone": "neutral",
+        "text": "v1, v2, and so on; ids are never reused"
+      },
+      {
+        "id": "scope",
+        "kind": "box",
+        "parentId": "record",
+        "x": 24,
+        "y": 192,
+        "width": 712,
+        "height": 116,
+        "tone": "neutral",
+        "text": "Any element"
+      },
+      {
+        "id": "scope-fields",
+        "kind": "text",
+        "parentId": "scope",
+        "x": 16,
+        "y": 44,
+        "width": 660,
+        "tone": "neutral",
+        "text": "A leaf box, a text box, a container or a parent: the selection panel lists its ancestors."
+      }
+    ]
+  }
+}

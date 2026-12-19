@@ -1,0 +1,30 @@
+services:
+  web:
+    build:
+      context: .
+      args:
+        COMMIT_SHA: "${COMMIT_SHA:-dev}"
+    environment:
+      PORT: 3090
+      DATA_DIR: /data
+    volumes:
+      - "${DATA_VOLUME:-./data}:/data"
+    user: "${UID:-1000}:${GID:-1000}"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3090/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+
+  nginx:
+    build:
+      context: ./docker
+      dockerfile: nginx.Dockerfile
+    depends_on:
+      web:
+        condition: service_healthy
+    ports:
+      - "${PORT:-3090}:80"
+    restart: unless-stopped
