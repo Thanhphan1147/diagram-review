@@ -1,6 +1,6 @@
 {
   "name": "diagram-review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Static rendered diagrams, element annotations, versioned revisions",
   "type": "module",

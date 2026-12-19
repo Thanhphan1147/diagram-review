@@ -49,6 +49,7 @@ export function layoutDiagram(model) {
       return {
         id: el.id,
         kind: el.kind,
+        parentId: el.parentId ?? null,
         text: el.text ?? '',
         tone: el.tone ?? 'neutral',
         x: pos.x,

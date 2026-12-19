@@ -39,6 +39,26 @@ export function createApiRouter(store) {
     res.json(store.getVersions(req.params.slug));
   }));
 
+  r.get('/diagrams/:slug/annotations', wrap((req, res) => {
+    res.json(store.getAnnotations(req.params.slug, req.query.version));
+  }));
+
+  r.post('/diagrams/:slug/annotations', wrap((req, res) => {
+    const { annotation } = store.createAnnotation(req.params.slug, req.body ?? {});
+    res
+      .status(201)
+      .location(`/api/diagrams/${encodeURIComponent(req.params.slug)}/annotations/${encodeURIComponent(annotation.id)}`)
+      .json({ annotation });
+  }));
+
+  r.patch('/diagrams/:slug/annotations/:id', wrap((req, res) => {
+    res.json(store.updateAnnotation(req.params.slug, req.params.id, req.body ?? {}));
+  }));
+
+  r.delete('/diagrams/:slug/annotations/:id', wrap((req, res) => {
+    res.json(store.deleteAnnotation(req.params.slug, req.params.id));
+  }));
+
   r.use((req, res, next) => {
     next(new HttpError(404, 'not_found', `No API route for ${req.method} ${req.originalUrl}`));
   });

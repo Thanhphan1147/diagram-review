@@ -13,7 +13,10 @@ export class HttpError extends Error {
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const MAX_TITLE = 120;
 const MAX_NOTE = 300;
+const MAX_COMMENT = 2000;
 const VERSION_ID = /^v([1-9][0-9]*)$/;
+const ANNOTATION_ID = /^a([1-9][0-9]*)$/;
+const ANNOTATION_KEYS = new Set(['versionId', 'elementId', 'comment']);
 
 // Timestamps that order versions: strictly increasing inside one process, so
 // two writes in the same millisecond never reorder.
@@ -62,6 +65,10 @@ export function createStore({ samplesDir, dataDir }) {
     const file = annotationsPath(slug);
     if (!fs.existsSync(file)) return { annotations: [] };
     return readJson(file);
+  }
+
+  function writeAnnotations(slug, value) {
+    writeJson(annotationsPath(slug), value);
   }
 
   function readEvents(slug) {
@@ -266,25 +273,135 @@ export function createStore({ samplesDir, dataDir }) {
     };
   }
 
+  function readVersionModel(slug, versionId) {
+    const file = versionPath(slug, versionId);
+    if (!fs.existsSync(file)) {
+      throw new HttpError(500, 'version_missing', `Snapshot for ${slug} ${versionId} is missing from the store`);
+    }
+    try {
+      return readJson(file);
+    } catch (err) {
+      throw new HttpError(500, 'version_unreadable', `Snapshot for ${slug} ${versionId} could not be read: ${err.message}`);
+    }
+  }
+
   function getContent(slug, versionId) {
     const meta = requireMeta(slug);
     const version = resolveVersion(meta, versionId);
-    const file = versionPath(slug, version.id);
-    if (!fs.existsSync(file)) {
-      throw new HttpError(500, 'version_missing', `Snapshot for ${slug} ${version.id} is missing from the store`);
-    }
-    let model;
-    try {
-      model = readJson(file);
-    } catch (err) {
-      throw new HttpError(500, 'version_unreadable', `Snapshot for ${slug} ${version.id} could not be read: ${err.message}`);
-    }
+    const model = readVersionModel(slug, version.id);
     return {
       slug: meta.slug,
       title: meta.title,
       version: versionView(version, version.id === meta.head, annotationCounts(slug, meta)),
       model,
     };
+  }
+
+  // ---------- Annotations ----------
+  // One note type: { id, versionId, elementId, comment, createdAt, updatedAt }.
+  // A note belongs to one element of one immutable version; the head version is
+  // the only one notes can be written on, so older versions stay read-only.
+
+  function requireHeadVersion(meta, versionId) {
+    const version = resolveVersion(meta, versionId);
+    if (version.id !== meta.head) {
+      throw new HttpError(409, 'version_not_head', `Notes on ${version.id} are read-only; write to the head version ${meta.head}`);
+    }
+    return version;
+  }
+
+  function commentOrThrow(value) {
+    if (typeof value !== 'string') throw new HttpError(400, 'invalid_comment', 'comment must be a string');
+    const comment = value.trim();
+    if (!comment) throw new HttpError(400, 'invalid_comment', 'comment must not be empty');
+    if (comment.length > MAX_COMMENT) {
+      throw new HttpError(400, 'invalid_comment', `comment must be at most ${MAX_COMMENT} characters`);
+    }
+    return comment;
+  }
+
+  function requireAnnotation(data, id) {
+    const index = data.annotations.findIndex((a) => a.id === id);
+    if (index < 0) throw new HttpError(404, 'annotation_not_found', `No annotation "${id}"`);
+    return { index, annotation: data.annotations[index] };
+  }
+
+  function takeAnnotationNumber(meta, existing) {
+    let max = 0;
+    for (const a of existing) {
+      const m = ANNOTATION_ID.exec(a.id);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    const n = Math.max(Number.isInteger(meta.nextAnnotation) ? meta.nextAnnotation : 0, max, 1);
+    meta.nextAnnotation = n + 1;
+    return `a${n}`;
+  }
+
+  function getAnnotations(slug, versionId) {
+    const meta = requireMeta(slug);
+    const version = resolveVersion(meta, versionId);
+    const annotations = readAnnotations(slug)
+      .annotations.filter((a) => a.versionId === version.id)
+      .sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+        return Number(a.id.slice(1)) - Number(b.id.slice(1));
+      });
+    return { slug: meta.slug, version: version.id, isHead: version.id === meta.head, annotations };
+  }
+
+  function createAnnotation(slug, body) {
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'invalid_request', 'Request body must be a JSON object');
+    }
+    for (const key of Object.keys(body)) {
+      if (!ANNOTATION_KEYS.has(key)) throw new HttpError(400, 'invalid_request', `Unknown field "${key}"`);
+    }
+    const meta = requireMeta(slug);
+    const version = requireHeadVersion(meta, body.versionId);
+    if (typeof body.elementId !== 'string' || body.elementId.length === 0) {
+      throw new HttpError(400, 'invalid_element', 'elementId must be an element id');
+    }
+    const model = readVersionModel(slug, version.id);
+    if (!model.elements.some((el) => el.id === body.elementId)) {
+      throw new HttpError(400, 'invalid_element', `Version ${version.id} has no element "${body.elementId}"`);
+    }
+    const comment = commentOrThrow(body.comment);
+    const data = readAnnotations(slug);
+    const id = takeAnnotationNumber(meta, data.annotations);
+    const now = stamp();
+    const annotation = { id, versionId: version.id, elementId: body.elementId, comment, createdAt: now, updatedAt: now };
+    data.annotations.push(annotation);
+    writeAnnotations(slug, data);
+    writeJson(metaPath(slug), meta);
+    return { annotation };
+  }
+
+  function updateAnnotation(slug, id, body) {
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'invalid_request', 'Request body must be a JSON object');
+    }
+    for (const key of Object.keys(body)) {
+      if (key !== 'comment') throw new HttpError(400, 'invalid_request', `Unknown field "${key}"`);
+    }
+    const meta = requireMeta(slug);
+    const data = readAnnotations(slug);
+    const { index, annotation } = requireAnnotation(data, id);
+    requireHeadVersion(meta, annotation.versionId);
+    const comment = commentOrThrow(body.comment);
+    const updated = { ...annotation, comment, updatedAt: stamp() };
+    data.annotations[index] = updated;
+    writeAnnotations(slug, data);
+    return { annotation: updated };
+  }
+
+  function deleteAnnotation(slug, id) {
+    const meta = requireMeta(slug);
+    const data = readAnnotations(slug);
+    const { index, annotation } = requireAnnotation(data, id);
+    requireHeadVersion(meta, annotation.versionId);
+    data.annotations.splice(index, 1);
+    writeAnnotations(slug, data);
+    return { deleted: annotation.id, versionId: annotation.versionId, elementId: annotation.elementId };
   }
 
   return {
@@ -294,5 +411,9 @@ export function createStore({ samplesDir, dataDir }) {
     getDiagram,
     getVersions,
     getContent,
+    getAnnotations,
+    createAnnotation,
+    updateAnnotation,
+    deleteAnnotation,
   };
 }
