@@ -46,6 +46,7 @@
   --pill-warning-ink: #92400e;
   --pill-neutral-bg: #ebedee;
   --pill-neutral-ink: #353736;
+  --pill-negative-bg: #ffedea;
 
   --radius-card: 8px;
   --radius-control: 6px;
@@ -1128,5 +1129,293 @@ a {
   .canvas-controls {
     right: 12px;
     bottom: 12px;
+  }
+}
+
+/* ---------- Step 2: element selection and notes ---------- */
+
+.el {
+  cursor: pointer;
+}
+.el:hover {
+  border-color: #b9c0c5;
+}
+.el-text:hover {
+  background: rgba(27, 108, 128, 0.06);
+  border-radius: 4px;
+}
+.el-box.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.el-text.is-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* Note count on an annotated element; a sibling of the element, never inside
+   it, so a box's overflow and a text element's wrapping stay untouched. */
+.el-badge {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.select-hint {
+  display: none;
+}
+
+.work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+  margin-top: 16px;
+}
+.work .canvas-frame {
+  margin-top: 0;
+}
+
+.panel {
+  min-width: 0;
+  min-height: 240px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+.panel-empty {
+  padding: 8px 4px;
+}
+.panel-empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.panel-empty-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.panel-id {
+  min-width: 0;
+}
+.panel-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  font-size: 12.5px;
+}
+.crumb-btn {
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+.crumb-btn:hover {
+  background: var(--accent-wash);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.panel-crumbs .crumb-sep {
+  font-size: 12px;
+  color: var(--faint);
+}
+.crumb-here {
+  padding: 2px 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+.panel-kind {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.panel-close {
+  width: 34px;
+  height: 34px;
+  margin: -6px -6px 0 0;
+}
+
+.panel-none {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.note-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.note {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.note-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 8px;
+}
+.note-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.note-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+.note-action {
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.note-action:hover {
+  background: var(--active);
+  color: var(--text);
+}
+.note-action.is-danger:hover {
+  color: var(--negative);
+}
+.note-confirm {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--negative);
+}
+.note-textarea {
+  min-height: 92px;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.note-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+.note-composer {
+  margin-top: 14px;
+}
+.panel-add {
+  width: 100%;
+  height: 34px;
+  margin-top: 14px;
+}
+.panel-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--negative);
+}
+.panel-readonly {
+  margin: 14px 0 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-height);
+  padding: 0 12px;
+  border: 1px solid var(--negative);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--negative);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.btn-danger:hover {
+  background: var(--pill-negative-bg);
+}
+.btn-danger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Below the two-column breakpoint the panel is a bottom sheet that appears
+   only while an element is selected; nothing shifts behind it. */
+@media (max-width: 979px) {
+  .select-hint {
+    display: block;
+    margin: 14px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .work {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 10px;
+  }
+  .work:not(.has-selection) .panel {
+    display: none;
+  }
+  .work.has-selection .panel {
+    display: block;
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: 40;
+    max-height: 64dvh;
+    overflow-y: auto;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-float);
+  }
+  .note-textarea {
+    font-size: 16px;
   }
 }

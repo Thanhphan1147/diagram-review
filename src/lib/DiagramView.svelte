@@ -1,9 +1,11 @@
 <script>
-  import { app } from './state.svelte.js';
+  import { app, toast } from './state.svelte.js';
+  import { api } from './api.js';
   import { handleNav, diagramUrl } from './router.js';
   import { fmtDateTime, plural } from './format.js';
   import { ICON_HISTORY } from './icons.js';
   import DiagramScene from './DiagramScene.svelte';
+  import SelectionPanel from './SelectionPanel.svelte';
 
   let { onhistory, onretry } = $props();
 
@@ -11,6 +13,54 @@
   let content = $derived(app.diagram.content);
   let isOlder = $derived(!!content && !content.version.isHead);
   let loading = $derived(app.diagram.status === 'loading' || app.diagram.status === 'idle');
+  // The version being viewed, with counts from the latest meta (content is
+  // fetched once per navigation; meta is refreshed after every note change).
+  let versionInfo = $derived(meta?.versions?.find((v) => v.id === content?.version.id) ?? content?.version ?? null);
+  let elements = $derived(content?.model?.elements ?? []);
+  let annotations = $derived(app.diagram.annotations ?? []);
+  let selectedId = $derived(app.diagram.selection);
+  let selectedElement = $derived(elements.find((e) => e.id === selectedId) ?? null);
+  let noteCounts = $derived.by(() => {
+    const counts = {};
+    for (const a of annotations) counts[a.elementId] = (counts[a.elementId] ?? 0) + 1;
+    return counts;
+  });
+
+  function select(id) {
+    app.diagram.selection = id;
+  }
+
+  // Counts in the list, the title line and the version strip come from the
+  // server; refresh them quietly after a note changes.
+  async function refreshCounts() {
+    try {
+      const [listRes, metaRes] = await Promise.all([api.diagrams(), api.diagram(app.diagram.slug)]);
+      app.diagrams.items = listRes.diagrams;
+      app.diagram.meta = metaRes.diagram;
+    } catch {
+      /* best effort: the note itself is already saved */
+    }
+  }
+
+  async function addNote(elementId, comment) {
+    const { annotation } = await api.createAnnotation(app.diagram.slug, { elementId, comment });
+    app.diagram.annotations = [...annotations, annotation];
+    await refreshCounts();
+    toast('Annotation added');
+  }
+
+  async function updateNote(id, comment) {
+    const { annotation } = await api.updateAnnotation(app.diagram.slug, id, { comment });
+    app.diagram.annotations = annotations.map((a) => (a.id === id ? annotation : a));
+    toast('Annotation updated');
+  }
+
+  async function deleteNote(id) {
+    await api.deleteAnnotation(app.diagram.slug, id);
+    app.diagram.annotations = annotations.filter((a) => a.id !== id);
+    await refreshCounts();
+    toast('Annotation deleted');
+  }
 </script>
 
 {#if app.diagram.status === 'error'}
@@ -39,8 +89,8 @@
         <p class="page-sub">
           <span class="slug mono">{meta.slug}</span>
           <span aria-hidden="true"> · </span>{content.version.id}
-          <span aria-hidden="true"> · </span>{plural(content.version.elementCount, 'element')}
-          <span aria-hidden="true"> · </span>{plural(content.version.annotationCount, 'note')}
+          <span aria-hidden="true"> · </span>{plural(versionInfo.elementCount, 'element')}
+          <span aria-hidden="true"> · </span>{plural(versionInfo.annotationCount, 'note')}
           <span aria-hidden="true"> · </span>Updated {fmtDateTime(meta.updatedAt)}
         </p>
       </div>
@@ -74,6 +124,32 @@
     {#if loading}
       <p class="sr-only" role="status">Loading version</p>
     {/if}
-    <DiagramScene model={content.model} />
+
+    <p class="select-hint">Tap an element to read its notes and add one.</p>
+
+    <div class="work" class:has-selection={!!selectedElement}>
+      <DiagramScene model={content.model} {selectedId} {noteCounts} onSelect={select} />
+      <aside class="panel" aria-label="Element notes">
+        {#if selectedElement}
+          {#key selectedId}
+            <SelectionPanel
+              {elements}
+              {annotations}
+              {selectedId}
+              readOnly={isOlder}
+              onselect={select}
+              onadd={addNote}
+              onupdate={updateNote}
+              ondelete={deleteNote}
+            />
+          {/key}
+        {:else}
+          <div class="panel-empty">
+            <p class="panel-empty-title">Select an element</p>
+            <p class="panel-empty-sub">Click any box, text box, container or parent to read its notes and add one.</p>
+          </div>
+        {/if}
+      </aside>
+    </div>
   </div>
 {/if}

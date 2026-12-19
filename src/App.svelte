@@ -39,13 +39,15 @@
         app.diagram.meta = null;
       }
       app.diagram.slug = route.slug;
+      app.diagram.selection = null;
       app.diagram.status = 'loading';
       app.diagram.error = null;
       try {
-        const [listRes, metaRes, contentRes] = await Promise.all([
+        const [listRes, metaRes, contentRes, annRes] = await Promise.all([
           api.diagrams().catch(() => null),
           api.diagram(route.slug),
           api.content(route.slug, route.version),
+          api.annotations(route.slug, route.version),
         ]);
         if (mySeq !== seq) return;
         if (listRes) {
@@ -54,6 +56,7 @@
         }
         app.diagram.meta = metaRes.diagram;
         app.diagram.content = contentRes;
+        app.diagram.annotations = annRes.annotations;
         app.diagram.status = 'ready';
       } catch (err) {
         if (mySeq !== seq) return;

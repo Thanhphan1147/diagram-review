@@ -1,7 +1,7 @@
 export const app = $state({
   route: { name: 'list' },
   diagrams: { status: 'idle', items: [], error: null },
-  diagram: { status: 'idle', slug: null, meta: null, content: null, error: null },
+  diagram: { status: 'idle', slug: null, meta: null, content: null, annotations: null, selection: null, error: null },
   modal: null,
   toast: null,
   sidebarOpen: false,

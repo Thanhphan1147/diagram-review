@@ -56,4 +56,9 @@ export const api = {
   content: (slug, version) =>
     getJson(`/api/diagrams/${seg(slug)}/content${version ? `?version=${seg(version)}` : ''}`),
   createDiagram: (body) => sendJson('POST', '/api/diagrams', body),
+  annotations: (slug, version) =>
+    getJson(`/api/diagrams/${seg(slug)}/annotations${version ? `?version=${seg(version)}` : ''}`),
+  createAnnotation: (slug, body) => sendJson('POST', `/api/diagrams/${seg(slug)}/annotations`, body),
+  updateAnnotation: (slug, id, body) => sendJson('PATCH', `/api/diagrams/${seg(slug)}/annotations/${seg(id)}`, body),
+  deleteAnnotation: (slug, id) => sendJson('DELETE', `/api/diagrams/${seg(slug)}/annotations/${seg(id)}`),
 };
