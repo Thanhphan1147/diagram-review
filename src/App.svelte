@@ -9,6 +9,7 @@
   import DiagramView from './lib/DiagramView.svelte';
   import AddDiagramSheet from './lib/AddDiagramSheet.svelte';
   import HistorySheet from './lib/HistorySheet.svelte';
+  import RollbackSheet from './lib/RollbackSheet.svelte';
 
   let seq = 0;
   let sheetEl = $state(null);
@@ -37,17 +38,19 @@
       if (app.diagram.slug !== route.slug) {
         app.diagram.content = null;
         app.diagram.meta = null;
+        app.diagram.events = [];
       }
       app.diagram.slug = route.slug;
       app.diagram.selection = null;
       app.diagram.status = 'loading';
       app.diagram.error = null;
       try {
-        const [listRes, metaRes, contentRes, annRes] = await Promise.all([
+        const [listRes, metaRes, contentRes, annRes, evRes] = await Promise.all([
           api.diagrams().catch(() => null),
           api.diagram(route.slug),
           api.content(route.slug, route.version),
           api.annotations(route.slug, route.version),
+          api.events(route.slug).catch(() => ({ events: [] })),
         ]);
         if (mySeq !== seq) return;
         if (listRes) {
@@ -57,6 +60,7 @@
         app.diagram.meta = metaRes.diagram;
         app.diagram.content = contentRes;
         app.diagram.annotations = annRes.annotations;
+        app.diagram.events = evRes.events ?? [];
         app.diagram.status = 'ready';
       } catch (err) {
         if (mySeq !== seq) return;
@@ -181,6 +185,8 @@
     <AddDiagramSheet />
   {:else if app.modal?.type === 'history'}
     <HistorySheet />
+  {:else if app.modal?.type === 'rollback'}
+    <RollbackSheet to={app.modal.to} />
   {/if}
 </dialog>
 

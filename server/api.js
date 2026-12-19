@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import { HttpError } from './store.js';
 
 const wrap = (fn) => (req, res, next) => {
@@ -57,6 +58,56 @@ export function createApiRouter(store) {
 
   r.delete('/diagrams/:slug/annotations/:id', wrap((req, res) => {
     res.json(store.deleteAnnotation(req.params.slug, req.params.id));
+  }));
+
+  // Hand-off: the ready flag an agent polls. Tiny body, no-store, ETag/304.
+  r.get('/diagrams/:slug/ready', wrap((req, res) => {
+    const body = JSON.stringify(store.getReady(req.params.slug));
+    const etag = `"${createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
+    res.set('Cache-Control', 'no-store');
+    res.set('ETag', etag);
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.set('Content-Type', 'application/json; charset=utf-8').send(body);
+  }));
+
+  r.post('/diagrams/:slug/ready', wrap((req, res) => {
+    res.json(store.markReady(req.params.slug, req.body ?? {}));
+  }));
+
+  // Agent versions: 201 { version, diagram } + Location of the new content.
+  r.post('/diagrams/:slug/versions', wrap((req, res) => {
+    const { version, diagram } = store.registerAgentVersion(req.params.slug, req.body ?? {});
+    res
+      .status(201)
+      .location(`/api/diagrams/${encodeURIComponent(req.params.slug)}/content?version=${encodeURIComponent(version.id)}`)
+      .json({ version, diagram });
+  }));
+
+  r.get('/diagrams/:slug/events', wrap((req, res) => {
+    res.json(store.getEvents(req.params.slug));
+  }));
+
+  r.get('/diagrams/:slug/rejections', wrap((req, res) => {
+    res.json(store.getRejections(req.params.slug));
+  }));
+
+  r.post('/diagrams/:slug/rollbacks', wrap((req, res) => {
+    const { event, diagram } = store.rollback(req.params.slug, req.body ?? {});
+    res
+      .status(201)
+      .location(`/api/diagrams/${encodeURIComponent(req.params.slug)}/content?version=${encodeURIComponent(event.to)}`)
+      .json({ event, diagram });
+  }));
+
+  r.delete('/diagrams/:slug', wrap((req, res) => {
+    res.json(store.deleteDiagram(req.params.slug));
+  }));
+
+  r.delete('/diagrams/:slug/versions/:versionId', wrap((req, res) => {
+    res.json(store.deleteVersion(req.params.slug, req.params.versionId));
   }));
 
   r.use((req, res, next) => {

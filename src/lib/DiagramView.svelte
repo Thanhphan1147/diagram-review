@@ -26,8 +26,25 @@
     return counts;
   });
 
+  let marking = $state(false);
+
   function select(id) {
     app.diagram.selection = id;
+  }
+
+  async function markReady() {
+    if (marking) return;
+    marking = true;
+    try {
+      const res = await api.markReady(app.diagram.slug, { versionId: content.version.id });
+      app.diagram.content = { ...content, ready: res.ready, readyAt: res.readyAt };
+      await refreshCounts();
+      toast('Marked ready for review');
+    } catch (err) {
+      toast(err.message || 'Could not mark ready');
+    } finally {
+      marking = false;
+    }
   }
 
   // Counts in the list, the title line and the version strip come from the
@@ -111,6 +128,20 @@
       {/each}
       <span class="vstrip-note">{isOlder ? 'Older version' : 'Current version'}</span>
     </div>
+
+    {#if !isOlder}
+      <div class="ready-row">
+        {#if content.ready}
+          <span class="pill pill-positive">Ready for review</span>
+          <p class="ready-hint">Waiting for the agent — marked {fmtDateTime(content.readyAt)}. A new version clears it.</p>
+        {:else}
+          <button class="btn-outline ready-btn" disabled={marking} onclick={markReady}>
+            {marking ? 'Marking…' : 'Ready for review'}
+          </button>
+          <p class="ready-hint">Marks {content.version.id} as waiting for the agent to pick up.</p>
+        {/if}
+      </div>
+    {/if}
 
     {#if isOlder}
       <div class="older-bar">

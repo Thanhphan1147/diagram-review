@@ -13,7 +13,7 @@ The UI is a **Svelte 5** single-page app (runes, no SvelteKit) built with
 app style: a tinted L-frame around a white sheet); the server is Express 5 with
 no other runtime dependencies.
 
-## What exists today (steps 1–2)
+## What exists today (steps 1–3)
 
 - **Diagram list.** Every diagram with its latest version, element count, note
   count and update time; a sidebar lists diagrams on every screen.
@@ -37,13 +37,34 @@ no other runtime dependencies.
   hides add/edit/delete and the API refuses writes with `409 version_not_head`.
 - **Versions.** A version strip on the viewer and a History sheet; an older
   version opens read-only with a banner and a link back to head.
+- **Ready for review.** On the head version a **Ready for review** button marks
+  it as waiting for the agent to pick up (a positive pill plus the time shows
+  until something clears it). Marking is head-only and idempotent; the list row
+  shows a Ready pill too. There is deliberately no un-ready button — a new
+  version, a rollback or another registration clears the flag.
+- **Agent versions.** `POST /api/diagrams/:slug/versions` registers the next
+  version on top of `baseId` (must be the head, or `409 version_conflict`),
+  keeping element ids, storing a short note and clearing the ready flag. An
+  identical model or an invalid one is `422 cannot_register`; nothing is
+  written on any refusal. Version numbers are never reused.
+- **Roll back with a reason.** History lists every version newest first; on a
+  non-head row **Roll back** opens a sheet showing what is rejected and what
+  becomes current, with a required reason. Rolling back moves the head pointer —
+  nothing is deleted: the rejected version keeps its snapshot and its notes
+  (read-only as before), and the next version continues numbering after it.
+- **Activity and rejections.** History shows an Activity list of rollbacks
+  (from → to, reason, by reviewer, date); `GET /api/diagrams/:slug/rejections`
+  returns the last five, newest first, for the next agent run to read.
+- **Delete flows.** History can delete a non-head version (with its notes; the
+  head is refused with `422 cannot_delete_head`) and delete the whole diagram
+  behind an inline confirmation.
 - **Add diagram.** Paste or pick a JSON model file from the dialog; the first
   version is created from it.
 - **Build stamp.** `v<version> · <commit>` shows in the sidebar foot on wide
   screens and at the end of the page on phones.
 
-The ready flag / agent-registered versions / rollback and the Hermes review
-agent come in later steps.
+The Hermes review agent (step 4) comes next; until it exists, an operator or
+`curl` plays the agent's part — the round-trip is below.
 
 ## Model v1
 
@@ -69,6 +90,12 @@ one note type, bound to an element of an immutable version — no text ranges.
 Ids are `a1`, `a2`, … and are never reused. Writes are only accepted on the
 head version; notes on older versions are read-only.
 
+A version is `{ id, createdAt, note, elementCount, annotationCount, baseId,
+isHead }` — `baseId` is the version an agent revision was generated from
+(`null` for v1). The diagram meta carries `head`, `ready`, `readyAt` and the
+version list; rollback events are `{ id: "e1", type: "rollback", at, from,
+fromNote, to, reason, by }`, stored oldest first.
+
 ## API
 
 - `GET /api/health` → `{ ok, diagrams }`
@@ -81,11 +108,52 @@ head version; notes on older versions are read-only.
 - `POST /api/diagrams/:slug/annotations` `{ elementId, comment, versionId? }` → `201 { annotation }` | `400 invalid_element` / `invalid_comment` / `invalid_request` | `409 version_not_head`
 - `PATCH /api/diagrams/:slug/annotations/:id` `{ comment }` → `{ annotation }` | `404 annotation_not_found` | `409 version_not_head`
 - `DELETE /api/diagrams/:slug/annotations/:id` → `{ deleted, versionId, elementId }` | `404 annotation_not_found` | `409 version_not_head`
+- `GET /api/diagrams/:slug/ready` → `{ slug, ready, readyAt, headVersionId, annotationCount }` with `Cache-Control: no-store` and an `ETag`; a matching `If-None-Match` answers `304`. This is the poll an agent makes.
+- `POST /api/diagrams/:slug/ready` `{ versionId? }` → the ready shape | `409 version_conflict` (not the head) | `404 version_not_found` | `400 invalid_version` / `invalid_request`
+- `POST /api/diagrams/:slug/versions` `{ baseId, model, note? }` → `201 { version, diagram }` + `Location …/content?version=vN` | `409 version_conflict` (stale base; the message names the head) | `422 cannot_register` (invalid or identical model) | `400 invalid_version` / `invalid_model` / `invalid_note` / `invalid_request`
+- `POST /api/diagrams/:slug/rollbacks` `{ versionId?, toVersionId, reason }` → `201 { event, diagram }` + `Location …/content?version=<to>` | `409 version_conflict` (stale `versionId`) | `404 version_not_found` | `422 cannot_rollback` (target is already head) / `invalid_reason` (too long) | `400 invalid_rollback` / `invalid_reason` / `invalid_request`
+- `GET /api/diagrams/:slug/events` → `{ slug, events }` oldest first
+- `GET /api/diagrams/:slug/rejections` → `{ slug, rejections }` newest first, last five: `{ id, at, rejectedVersionId, rejectedNote, restoredVersionId, reason }`
+- `DELETE /api/diagrams/:slug/versions/:versionId` → `{ deleted, versionId, notesRemoved, diagram }` | `422 cannot_delete_head` | `404 version_not_found`
+- `DELETE /api/diagrams/:slug` → `{ deleted }` | `404 diagram_not_found`
 
 Errors are `{ "error": { "code", "message" } }`. Bodies up to 2 MB; a bad JSON
 body is `400 invalid_json`, an oversized one `413 payload_too_large`. Counts
 (`annotationCount`) on the list, the diagram meta and each version are computed
 from the version's notes.
+
+## Hand-off round-trip (curl)
+
+The product never calls a model. An agent outside the app polls `/ready`, reads
+the head model and notes, and registers a revision on top of the head; the
+reviewer keeps it, or rolls back with a reason the next run reads.
+
+```bash
+BASE=http://192.168.1.17:3090  # or http://localhost:3090
+SLUG=review-loop
+
+# 1. What is waiting? (tiny body, ETag — send If-None-Match to get a 304)
+curl -s $BASE/api/diagrams/$SLUG/ready
+
+# 2. Reviewer marks the head ready (from the UI, or:)
+curl -s -X POST $BASE/api/diagrams/$SLUG/ready -H 'Content-Type: application/json' -d '{"versionId":"v2"}'
+
+# 3. Agent reads the head model and its notes
+HEAD=$(curl -s $BASE/api/diagrams/$SLUG | python3 -c 'import sys,json; print(json.load(sys.stdin)["diagram"]["head"])')
+curl -s "$BASE/api/diagrams/$SLUG/content?version=$HEAD"
+curl -s "$BASE/api/diagrams/$SLUG/annotations?version=$HEAD"
+
+# 4. Agent registers the next version on top of it (409 if someone moved the head)
+curl -s -X POST $BASE/api/diagrams/$SLUG/versions -H 'Content-Type: application/json' \
+  -d '{"baseId":"v2","note":"Reworked the draft box after notes","model":{"elements":[ … ]}}'
+
+# 5. Reviewer rejects it with a reason (moves the head back; nothing is deleted)
+curl -s -X POST $BASE/api/diagrams/$SLUG/rollbacks -H 'Content-Type: application/json' \
+  -d '{"versionId":"v3","toVersionId":"v2","reason":"The draft box lost its note element."}'
+
+# 6. The next run reads why
+curl -s $BASE/api/diagrams/$SLUG/rejections
+```
 
 ## Stack and layout
 
@@ -100,11 +168,13 @@ server/index.js       createApp(), static cache headers, SPA fallback
 samples/              demo models seeded into an empty store (review-loop, annotation-record)
 src/App.svelte        shell (sidebar, topbar, sheet), routing loader, <dialog> sheets, toast
 src/lib/DiagramList.svelte, DiagramView.svelte, DiagramScene.svelte,
-src/lib/SelectionPanel.svelte, AddDiagramSheet.svelte, HistorySheet.svelte
+src/lib/SelectionPanel.svelte, AddDiagramSheet.svelte, HistorySheet.svelte,
+src/lib/RollbackSheet.svelte
 src/lib/layout.js     pure layout math (absolute positions from parent offsets, bounds)
 src/lib/api.js, router.js, state.svelte.js, format.js, icons.js
 public/fonts/         self-hosted IBM Plex Sans / Mono woff2
-test/                 model, store, api, static (cache headers), layout
+test/                 model, store, api, static (cache headers), layout,
+                      annotations, handoff (+ their .api counterparts)
 docker/               nginx config (plain reverse proxy for now)
 ```
 
@@ -143,9 +213,9 @@ Add or replace samples in `samples/`; the seeded state lives in
 1. **Scaffold + model + store + read-only viewer** (done)
 2. **Element annotations** — select any element (leaf, text, container or
    parent) to see its notes and add one; ancestor breadcrumb; edit/delete;
-   older versions read-only (this step)
+   older versions read-only (done)
 3. **Hand-off** — Ready flag, agent-registered versions (`baseId` → 409),
-   rollback with a reason, rejection record.
+   rollback with a reason, rejection record (this step)
 4. **Hermes review agent** — monitor script + cron job that reads ready
    diagrams and annotations, revises the model keeping element ids, registers
    the next version.

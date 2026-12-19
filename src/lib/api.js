@@ -61,4 +61,10 @@ export const api = {
   createAnnotation: (slug, body) => sendJson('POST', `/api/diagrams/${seg(slug)}/annotations`, body),
   updateAnnotation: (slug, id, body) => sendJson('PATCH', `/api/diagrams/${seg(slug)}/annotations/${seg(id)}`, body),
   deleteAnnotation: (slug, id) => sendJson('DELETE', `/api/diagrams/${seg(slug)}/annotations/${seg(id)}`),
+  ready: (slug) => getJson(`/api/diagrams/${seg(slug)}/ready`),
+  markReady: (slug, body) => sendJson('POST', `/api/diagrams/${seg(slug)}/ready`, body),
+  events: (slug) => getJson(`/api/diagrams/${seg(slug)}/events`),
+  rollback: (slug, body) => sendJson('POST', `/api/diagrams/${seg(slug)}/rollbacks`, body),
+  deleteDiagram: (slug) => sendJson('DELETE', `/api/diagrams/${seg(slug)}`),
+  deleteVersion: (slug, versionId) => sendJson('DELETE', `/api/diagrams/${seg(slug)}/versions/${seg(versionId)}`),
 };
