@@ -6,7 +6,7 @@
   let { model, selectedId = null, noteCounts = {}, onSelect = () => {} } = $props();
 
   const PAD = 40;
-  const MIN_FIT = 0.6;
+  const MIN_FIT = 0.45;
 
   let layout = $derived(layoutDiagram(model));
   let wellEl = $state(null);
@@ -23,8 +23,8 @@
     const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
     const w = Math.max(80, wellEl.clientWidth - padX);
     const h = Math.max(80, wellEl.clientHeight - padY);
-    // Fit the scene inside the well, never enlarging past 100%, and never so
-    // small that diagram text stops being legible — below MIN_FIT the well scrolls.
+    // Fit the scene inside the well, never enlarging past 100%. Wide linked
+    // diagrams may go down to 45% before the well starts to scroll.
     fitScale = Math.max(MIN_FIT, Math.min(1, w / sceneW, h / sceneH));
   }
 
@@ -85,12 +85,41 @@
     const base = zoom ?? fitScale;
     zoom = Math.round(Math.min(2.5, Math.max(0.3, base * factor)) * 100) / 100;
   }
+
+  const fmt = (n) => Math.round(n * 10) / 10;
+  // Stage coordinates: layout space shifted so bounds.min sits at PAD.
+  const sx = (x) => fmt(x - layout.bounds.minX + PAD);
+  const sy = (y) => fmt(y - layout.bounds.minY + PAD);
+  const pointsOf = (lk) => lk.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ');
+  const isHot = (lk) => selectedId !== null && (lk.from === selectedId || lk.to === selectedId);
 </script>
 
 <div class="canvas-frame" role="group" aria-label="Rendered diagram: {layout.items.length} elements">
   <div class="canvas-well" bind:this={wellEl}>
     <div class="stage-wrap" style="width:{Math.round(sceneW * scale)}px;height:{Math.round(sceneH * scale)}px">
       <div class="stage" style="width:{sceneW}px;height:{sceneH}px;transform:scale({scale})">
+        {#if layout.links.length > 0}
+          <svg class="edge-layer" width={sceneW} height={sceneH} aria-hidden="true">
+            <defs>
+              <marker id="edge-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#9aa2a7" />
+              </marker>
+              <marker id="edge-arrow-hot" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#1b6c80" />
+              </marker>
+            </defs>
+            {#each layout.links as lk (lk.from + '→' + lk.to)}
+              {@const hot = isHot(lk)}
+              <g class="edge" class:is-hot={hot} data-link={lk.from + '->' + lk.to}>
+                <polyline points={pointsOf(lk)} marker-end={hot ? 'url(#edge-arrow-hot)' : 'url(#edge-arrow)'} />
+                {#if lk.label && lk.labelAt}
+                  <rect class="edge-label-bg" x={sx(lk.labelAt.x) - lk.labelW / 2} y={sy(lk.labelAt.y) - 9} width={lk.labelW} height={18} rx="4" />
+                  <text class="edge-label" x={sx(lk.labelAt.x)} y={sy(lk.labelAt.y) + 4} text-anchor="middle">{lk.label}</text>
+                {/if}
+              </g>
+            {/each}
+          </svg>
+        {/if}
         {#each layout.items as it (it.id)}
           {@const count = noteCounts[it.id] ?? 0}
           {#if it.kind === 'box'}

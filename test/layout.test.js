@@ -49,5 +49,6 @@ test('an empty model lays out to empty bounds', () => {
   assert.deepEqual(layoutDiagram({ elements: [] }), {
     items: [],
     bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+    links: [],
   });
 });

@@ -46,6 +46,7 @@ test('init seeds samples into the store once and does not overwrite changes', ()
       { id: 'p', kind: 'box', x: 0, y: 0, width: 300, height: 160, text: 'Parent', tone: 'neutral' },
       { id: 'c', kind: 'text', parentId: 'p', x: 10, y: 40, width: 240, text: 'Child text', tone: 'neutral' },
     ],
+    links: [],
   });
 
   // A fresh store over the same data dir sees the same single diagram (no duplicate seed).

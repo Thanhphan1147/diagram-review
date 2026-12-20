@@ -4,21 +4,10 @@
   "model": {
     "elements": [
       {
-        "id": "flow",
+        "id": "draft",
         "kind": "box",
         "x": 0,
         "y": 0,
-        "width": 1080,
-        "height": 300,
-        "tone": "neutral",
-        "text": ""
-      },
-      {
-        "id": "draft",
-        "kind": "box",
-        "parentId": "flow",
-        "x": 36,
-        "y": 96,
         "width": 180,
         "height": 88,
         "tone": "neutral",
@@ -27,9 +16,8 @@
       {
         "id": "review",
         "kind": "box",
-        "parentId": "flow",
-        "x": 280,
-        "y": 48,
+        "x": 0,
+        "y": 0,
         "width": 280,
         "height": 204,
         "tone": "accent",
@@ -48,9 +36,8 @@
       {
         "id": "ready",
         "kind": "box",
-        "parentId": "flow",
-        "x": 624,
-        "y": 96,
+        "x": 0,
+        "y": 0,
         "width": 160,
         "height": 88,
         "tone": "warn",
@@ -59,9 +46,8 @@
       {
         "id": "revision",
         "kind": "box",
-        "parentId": "flow",
-        "x": 848,
-        "y": 96,
+        "x": 0,
+        "y": 0,
         "width": 196,
         "height": 88,
         "tone": "neutral",
@@ -70,12 +56,18 @@
       {
         "id": "caption",
         "kind": "text",
-        "x": 36,
-        "y": 328,
+        "x": 0,
+        "y": 0,
         "width": 1008,
         "tone": "neutral",
-        "text": "Annotations belong to the version they were written on. The next version keeps the ids of untouched elements, so notes stay attached."
+        "text": "Links run between top-level boxes; the renderer arranges them left to right and routes long or backward links around the blocks. Annotations belong to the version they were written on."
       }
+    ],
+    "links": [
+      { "from": "draft", "to": "review" },
+      { "from": "review", "to": "ready", "label": "notes resolved" },
+      { "from": "ready", "to": "revision", "label": "agent picks up" },
+      { "from": "revision", "to": "review", "label": "next run" }
     ]
   }
 }

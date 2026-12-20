@@ -64,3 +64,44 @@ test('non-object models are rejected with ModelError', () => {
     assert.throws(() => validateModel(bad), ModelError);
   }
 });
+
+test('links are optional, normalized, and absent links become an empty array', () => {
+  assert.deepEqual(validateModel({ elements: [box()] }).links, []);
+  const model = validateModel({
+    elements: [box({ id: 'a' }), box({ id: 'b' })],
+    links: [{ from: 'a', to: 'b' }, { from: 'a', to: 'b', label: ' x ' }].slice(0, 1).concat([{ from: 'b', to: 'a', label: '  back  ' }]),
+  });
+  assert.deepEqual(model.links, [{ from: 'a', to: 'b' }, { from: 'b', to: 'a', label: 'back' }]);
+  const blank = validateModel({ elements: [box({ id: 'a' }), box({ id: 'b' })], links: [{ from: 'a', to: 'b', label: '   ' }] });
+  assert.deepEqual(blank.links, [{ from: 'a', to: 'b' }], 'a blank label is dropped');
+  assert.deepEqual(validateModel({ elements: [box(), box({ id: 'b' })], links: [] }).links, []);
+});
+
+test('links reject bad shapes, dangling ends, self links, duplicates and non-top-level-box ends', () => {
+  const two = () => [box({ id: 'a' }), box({ id: 'b' })];
+  assert.throws(() => validateModel({ elements: two(), links: 'nope' }), /links must be an array/);
+  assert.throws(() => validateModel({ elements: two(), links: ['nope'] }), /links\[0\] must be an object/);
+  assert.throws(() => validateModel({ elements: two(), links: [{ from: 'a', to: 'b', colour: 'red' }] }), /links\[0\] has unknown field "colour"/);
+  assert.throws(() => validateModel({ elements: two(), links: [{ from: '', to: 'b' }] }), /links\[0\]\.from must be an element id/);
+  assert.throws(() => validateModel({ elements: two(), links: [{ from: 'a', to: 'ghost' }] }), /links\[0\]\.to "ghost" does not match any element/);
+  assert.throws(() => validateModel({ elements: two(), links: [{ from: 'a', to: 'a' }] }), /cannot link "a" to itself/);
+  assert.throws(
+    () => validateModel({ elements: two(), links: [{ from: 'a', to: 'b' }, { from: 'a', to: 'b' }] }),
+    /links\[1\] repeats the link "a" -> "b" \(already links\[0\]\)/,
+  );
+  assert.throws(() => validateModel({ elements: two(), links: [{ from: 'a', to: 'b', label: 5 }] }), /links\[0\]\.label must be a string/);
+  assert.throws(
+    () => validateModel({ elements: two(), links: [{ from: 'a', to: 'b', label: 'x'.repeat(LIMITS.maxLinkLabel + 1) }] }),
+    /label is longer than 80 characters/,
+  );
+  assert.throws(
+    () => validateModel({ elements: [box({ id: 'a' }), text({ id: 't' }), box({ id: 'b' })], links: [{ from: 'a', to: 't' }] }),
+    /links\[0\]\.to "t" must be a top-level box/,
+  );
+  assert.throws(
+    () => validateModel({ elements: [box({ id: 'p' }), box({ id: 'c', parentId: 'p' }), box({ id: 'b' })], links: [{ from: 'c', to: 'b' }] }),
+    /links\[0\]\.from "c" must be a top-level box/,
+  );
+  const many = Array.from({ length: LIMITS.maxLinks + 1 }, () => ({ from: 'a', to: 'b' }));
+  assert.throws(() => validateModel({ elements: two(), links: many }), /the limit is 200/);
+});
