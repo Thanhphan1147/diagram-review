@@ -48,9 +48,12 @@
         <li>
           <a class="d-row" href={diagramUrl(d.slug)} onclick={(e) => handleNav(e, diagramUrl(d.slug))}>
             <span class="d-main">
-              <span class="d-title">{d.title}</span>
+              <span class="d-title-wrap">
+                <span class="d-title">{d.title}</span>
+                {#if d.ready}<span class="pill pill-positive">Ready</span>{/if}
+              </span>
               <span class="d-slug">{d.slug}</span>
-              <span class="d-mobile-meta">{d.head} · {d.elementCount} elements · {d.annotationCount} notes · {fmtDate(d.updatedAt)}</span>
+              <span class="d-mobile-meta">{d.head}{#if d.ready} · Ready{/if} · {d.elementCount} elements · {d.annotationCount} notes · {fmtDate(d.updatedAt)}</span>
             </span>
             <span class="d-cell num d-desk mono">{d.head}</span>
             <span class="d-cell num d-desk">{d.elementCount}</span>

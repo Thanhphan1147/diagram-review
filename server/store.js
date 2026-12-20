@@ -17,6 +17,11 @@ const MAX_COMMENT = 2000;
 const VERSION_ID = /^v([1-9][0-9]*)$/;
 const ANNOTATION_ID = /^a([1-9][0-9]*)$/;
 const ANNOTATION_KEYS = new Set(['versionId', 'elementId', 'comment']);
+const MAX_REASON = 1000;
+const READY_KEYS = new Set(['versionId']);
+const AGENT_VERSION_KEYS = new Set(['baseId', 'model', 'note']);
+const ROLLBACK_KEYS = new Set(['versionId', 'toVersionId', 'reason']);
+const EVENT_ID = /^e([1-9][0-9]*)$/;
 
 // Timestamps that order versions: strictly increasing inside one process, so
 // two writes in the same millisecond never reorder.
@@ -105,6 +110,7 @@ export function createStore({ samplesDir, dataDir }) {
       note: version.note ?? '',
       elementCount: version.elementCount,
       annotationCount: counts?.get(version.id) ?? 0,
+      baseId: version.baseId ?? null,
       isHead,
     };
   }
@@ -118,6 +124,8 @@ export function createStore({ samplesDir, dataDir }) {
       createdAt: meta.createdAt,
       updatedAt: headVersion?.createdAt ?? meta.createdAt,
       head: meta.head,
+      ready: !!meta.readyAt,
+      readyAt: meta.readyAt ?? null,
       versionCount: meta.versions.length,
       elementCount: headVersion?.elementCount ?? 0,
       annotationCount: counts.get(meta.head) ?? 0,
@@ -142,7 +150,9 @@ export function createStore({ samplesDir, dataDir }) {
       updatedAt: created,
       head: 'v1',
       nextVersion: 2,
-      versions: [{ id: 'v1', createdAt: created, note, elementCount: model.elements.length }],
+      readyAt: null,
+      nextEvent: 1,
+      versions: [{ id: 'v1', createdAt: created, note, elementCount: model.elements.length, baseId: null }],
     };
     writeJson(versionPath(slug, 'v1'), model);
     writeJson(annotationsPath(slug), { annotations: [] });
@@ -214,6 +224,7 @@ export function createStore({ samplesDir, dataDir }) {
           slug: view.slug,
           title: view.title,
           head: view.head,
+          ready: view.ready,
           versionCount: view.versionCount,
           elementCount: view.elementCount,
           annotationCount: view.annotationCount,
@@ -294,6 +305,8 @@ export function createStore({ samplesDir, dataDir }) {
       title: meta.title,
       version: versionView(version, version.id === meta.head, annotationCounts(slug, meta)),
       model,
+      ready: !!(version.id === meta.head && meta.readyAt),
+      readyAt: version.id === meta.head ? (meta.readyAt ?? null) : null,
     };
   }
 
@@ -372,6 +385,8 @@ export function createStore({ samplesDir, dataDir }) {
     const annotation = { id, versionId: version.id, elementId: body.elementId, comment, createdAt: now, updatedAt: now };
     data.annotations.push(annotation);
     writeAnnotations(slug, data);
+    // A new note is new feedback for the agent: the head is no longer ready.
+    if (meta.readyAt) meta.readyAt = null;
     writeJson(metaPath(slug), meta);
     return { annotation };
   }
@@ -404,6 +419,242 @@ export function createStore({ samplesDir, dataDir }) {
     return { deleted: annotation.id, versionId: annotation.versionId, elementId: annotation.elementId };
   }
 
+  // ---------- Hand-off: ready flag, agent versions, rollback, lifecycle ----------
+  // The reviewer marks the head ready; an agent outside this app polls, registers
+  // the next version on top of it (baseId), and the reviewer keeps it or rolls
+  // back with a reason the next run reads. Nothing is deleted by a rollback: the
+  // rejected version keeps its snapshot and its notes, and numbering continues.
+
+  function requireObject(body) {
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'invalid_request', 'Request body must be a JSON object');
+    }
+  }
+
+  function rejectUnknown(body, allowed) {
+    for (const key of Object.keys(body)) {
+      if (!allowed.has(key)) throw new HttpError(400, 'invalid_request', `Unknown field "${key}"`);
+    }
+  }
+
+  function readyView(meta) {
+    const counts = annotationCounts(meta.slug, meta);
+    return {
+      slug: meta.slug,
+      ready: !!meta.readyAt,
+      readyAt: meta.readyAt ?? null,
+      headVersionId: meta.head,
+      annotationCount: counts.get(meta.head) ?? 0,
+    };
+  }
+
+  function getReady(slug) {
+    return readyView(requireMeta(slug));
+  }
+
+  function markReady(slug, body = {}) {
+    requireObject(body);
+    rejectUnknown(body, READY_KEYS);
+    const meta = requireMeta(slug);
+    if (body.versionId !== undefined) {
+      if (typeof body.versionId !== 'string' || !body.versionId.trim()) {
+        throw new HttpError(400, 'invalid_version', 'versionId must be the id of the head version');
+      }
+      const version = resolveVersion(meta, body.versionId.trim());
+      if (version.id !== meta.head) {
+        throw new HttpError(409, 'version_conflict', `Only the current version can be marked ready — ${version.id} is not the head (${meta.head})`);
+      }
+    }
+    // Idempotent: marking an already-ready head keeps the original timestamp.
+    if (!meta.readyAt) {
+      meta.readyAt = stamp();
+      writeJson(metaPath(slug), meta);
+    }
+    return readyView(meta);
+  }
+
+  // The reviewer takes the head back out of the queue. Idempotent, like marking.
+  function unmarkReady(slug) {
+    const meta = requireMeta(slug);
+    if (meta.readyAt) {
+      meta.readyAt = null;
+      writeJson(metaPath(slug), meta);
+    }
+    return readyView(meta);
+  }
+
+  function registerVersion(meta, { baseId, model, note }) {
+    const slug = meta.slug;
+    let maxNum = 1;
+    for (const v of meta.versions) {
+      const m = VERSION_ID.exec(v.id);
+      if (m) maxNum = Math.max(maxNum, Number(m[1]));
+    }
+    const n = Math.max(Number.isInteger(meta.nextVersion) ? meta.nextVersion : 0, maxNum + 1);
+    const id = `v${n}`;
+    const createdAt = stamp();
+    writeJson(versionPath(slug, id), model);
+    meta.versions.push({ id, createdAt, note, elementCount: model.elements.length, baseId });
+    meta.head = id;
+    meta.nextVersion = n + 1;
+    meta.updatedAt = createdAt;
+    meta.readyAt = null;
+    writeJson(metaPath(slug), meta);
+    const version = versionView(meta.versions.find((v) => v.id === id), true, annotationCounts(slug, meta));
+    return { version, diagram: publicDiagram(meta) };
+  }
+
+  function registerAgentVersion(slug, body = {}) {
+    requireObject(body);
+    rejectUnknown(body, AGENT_VERSION_KEYS);
+    const meta = requireMeta(slug);
+    if (typeof body.baseId !== 'string' || !body.baseId.trim()) {
+      throw new HttpError(400, 'invalid_version', 'A new version needs baseId — the head version it was generated from');
+    }
+    const baseId = body.baseId.trim();
+    if (baseId !== meta.head) {
+      throw new HttpError(409, 'version_conflict', `Base version "${baseId}" is not the current head "${meta.head}"`);
+    }
+    if (body.model === undefined || body.model === null || typeof body.model !== 'object' || Array.isArray(body.model)) {
+      throw new HttpError(400, 'invalid_model', 'A new version needs a model object with an "elements" array');
+    }
+    let model;
+    try {
+      model = validateModel(body.model);
+    } catch (err) {
+      if (err instanceof ModelError) throw new HttpError(422, 'cannot_register', `The model is not valid: ${err.message}`);
+      throw err;
+    }
+    let note = '';
+    if (body.note !== undefined && body.note !== null) {
+      if (typeof body.note !== 'string') throw new HttpError(400, 'invalid_note', 'The note must be text');
+      const trimmed = body.note.trim();
+      if (trimmed) note = trimmed.length > MAX_NOTE ? `${trimmed.slice(0, MAX_NOTE - 1)}…` : trimmed;
+    }
+    const headModel = readVersionModel(slug, meta.head);
+    if (JSON.stringify(model) === JSON.stringify(headModel)) {
+      throw new HttpError(422, 'cannot_register', `The new version is identical to the current version (${meta.head})`);
+    }
+    return registerVersion(meta, { baseId, model, note });
+  }
+
+  function nextEventNumber(meta, events) {
+    let max = 0;
+    for (const e of events) {
+      const m = EVENT_ID.exec(e.id);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    const n = Math.max(Number.isInteger(meta.nextEvent) ? meta.nextEvent : 0, max + 1, events.length + 1, 1);
+    meta.nextEvent = n + 1;
+    return `e${n}`;
+  }
+
+  function rollback(slug, body = {}) {
+    requireObject(body);
+    rejectUnknown(body, ROLLBACK_KEYS);
+    const meta = requireMeta(slug);
+    let from = meta.head;
+    if (body.versionId !== undefined && body.versionId !== null && body.versionId !== 'head') {
+      if (typeof body.versionId !== 'string' || !body.versionId.trim()) {
+        throw new HttpError(400, 'invalid_version', 'versionId must be the version being rolled back from');
+      }
+      from = body.versionId.trim();
+    }
+    if (from !== meta.head) {
+      throw new HttpError(409, 'version_conflict', `Version "${from}" is not the current head "${meta.head}"`);
+    }
+    if (typeof body.toVersionId !== 'string' || !body.toVersionId.trim()) {
+      throw new HttpError(400, 'invalid_rollback', 'A rollback needs toVersionId — the version to make current again');
+    }
+    const target = resolveVersion(meta, body.toVersionId.trim());
+    if (target.id === meta.head) {
+      throw new HttpError(422, 'cannot_rollback', `Version "${target.id}" is already the current head`);
+    }
+    if (typeof body.reason !== 'string' || !body.reason.trim()) {
+      throw new HttpError(400, 'invalid_reason', 'A rollback needs a reason — the next run reads it');
+    }
+    const why = body.reason.trim();
+    if (why.length > MAX_REASON) {
+      throw new HttpError(422, 'invalid_reason', `The reason is too long (${MAX_REASON} characters max)`);
+    }
+
+    const rejected = resolveVersion(meta, meta.head);
+    const events = readEvents(slug).events;
+    const lastAt = Date.parse(events[events.length - 1]?.at ?? '') || 0;
+    const at = new Date(Math.max(Date.now(), lastAt + 1)).toISOString();
+    const event = {
+      id: nextEventNumber(meta, events),
+      type: 'rollback',
+      at,
+      from: rejected.id,
+      fromNote: rejected.note ?? '',
+      to: target.id,
+      reason: why,
+      by: 'reviewer',
+    };
+
+    // Moving the head pointer is the whole rollback: the restored version keeps
+    // its id, its timestamp and its snapshot, and the rejected one stays kept.
+    meta.head = target.id;
+    meta.updatedAt = at;
+    meta.readyAt = null;
+    writeJson(metaPath(slug), meta);
+    writeJson(eventsPath(slug), { events: [...events, event] });
+    return { event, diagram: publicDiagram(meta) };
+  }
+
+  function getEvents(slug) {
+    const meta = requireMeta(slug);
+    const events = readEvents(slug).events.slice().sort((a, b) => {
+      if (a.at !== b.at) return a.at < b.at ? -1 : 1;
+      return Number(String(a.id).slice(1)) - Number(String(b.id).slice(1));
+    });
+    return { slug: meta.slug, events };
+  }
+
+  function getRejections(slug, limit = 5) {
+    const meta = requireMeta(slug);
+    const rejected = readEvents(slug)
+      .events.filter((e) => e.type === 'rollback')
+      .slice(-limit)
+      .reverse()
+      .map((e) => ({
+        id: e.id,
+        at: e.at,
+        rejectedVersionId: e.from,
+        rejectedNote: e.fromNote ?? '',
+        restoredVersionId: e.to,
+        reason: e.reason,
+      }));
+    return { slug: meta.slug, rejections: rejected };
+  }
+
+  function deleteDiagram(slug) {
+    requireMeta(slug);
+    metas.delete(slug);
+    fs.rmSync(diagramDir(slug), { recursive: true, force: true });
+    return { deleted: slug };
+  }
+
+  function deleteVersion(slug, versionId) {
+    const meta = requireMeta(slug);
+    if (typeof versionId !== 'string' || !versionId.trim()) {
+      throw new HttpError(400, 'invalid_version', 'A version id is required');
+    }
+    const version = resolveVersion(meta, versionId.trim());
+    if (version.id === meta.head) {
+      throw new HttpError(422, 'cannot_delete_head', `Version "${version.id}" is current — roll back first to remove it`);
+    }
+    fs.rmSync(versionPath(slug, version.id), { force: true });
+    meta.versions = meta.versions.filter((v) => v.id !== version.id);
+    writeJson(metaPath(slug), meta);
+    const data = readAnnotations(slug);
+    const kept = data.annotations.filter((a) => a.versionId !== version.id);
+    const notesRemoved = data.annotations.length - kept.length;
+    if (notesRemoved) writeAnnotations(slug, { annotations: kept });
+    return { deleted: version.id, versionId: version.id, notesRemoved, diagram: publicDiagram(meta) };
+  }
+
   return {
     init,
     listDiagrams,
@@ -415,5 +666,14 @@ export function createStore({ samplesDir, dataDir }) {
     createAnnotation,
     updateAnnotation,
     deleteAnnotation,
+    getReady,
+    markReady,
+    unmarkReady,
+    registerAgentVersion,
+    rollback,
+    getEvents,
+    getRejections,
+    deleteDiagram,
+    deleteVersion,
   };
 }

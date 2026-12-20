@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   import { app, toast } from './state.svelte.js';
   import { api } from './api.js';
   import { handleNav, diagramUrl } from './router.js';
@@ -26,8 +27,33 @@
     return counts;
   });
 
-  function select(id) {
+  let busy = $state(null);
+
+  // Below the two-column breakpoint the panel sits under the canvas; bring it
+  // into view when an element is selected there.
+  async function select(id) {
     app.diagram.selection = id;
+    if (id && window.matchMedia('(max-width: 979px)').matches) {
+      await tick();
+      document.querySelector('.work .panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  async function setReady(next) {
+    if (busy) return;
+    busy = next ? 'ready' : 'not';
+    try {
+      const res = next
+        ? await api.markReady(app.diagram.slug, { versionId: content.version.id })
+        : await api.unmarkReady(app.diagram.slug);
+      app.diagram.content = { ...content, ready: res.ready, readyAt: res.readyAt };
+      await refreshCounts();
+      toast(next ? 'Marked ready for review' : 'Removed from ready');
+    } catch (err) {
+      toast(err.message || (next ? 'Could not mark ready' : 'Could not remove from ready'));
+    } finally {
+      busy = null;
+    }
   }
 
   // Counts in the list, the title line and the version strip come from the
@@ -43,10 +69,13 @@
   }
 
   async function addNote(elementId, comment) {
+    const wasReady = content.ready;
     const { annotation } = await api.createAnnotation(app.diagram.slug, { elementId, comment });
     app.diagram.annotations = [...annotations, annotation];
+    // The server clears the ready flag on a new note; reflect it without a fetch.
+    if (wasReady) app.diagram.content = { ...content, ready: false, readyAt: null };
     await refreshCounts();
-    toast('Annotation added');
+    toast(wasReady ? 'Annotation added — no longer ready' : 'Annotation added');
   }
 
   async function updateNote(id, comment) {
@@ -111,6 +140,23 @@
       {/each}
       <span class="vstrip-note">{isOlder ? 'Older version' : 'Current version'}</span>
     </div>
+
+    {#if !isOlder}
+      <div class="ready-row">
+        {#if content.ready}
+          <span class="pill pill-positive">Ready for review</span>
+          <button class="btn-outline ready-btn" disabled={!!busy} onclick={() => setReady(false)}>
+            {busy === 'not' ? 'Removing…' : 'Not ready'}
+          </button>
+          <p class="ready-hint">Waiting for the agent — marked {fmtDateTime(content.readyAt)}. Adding a note or a new version clears it.</p>
+        {:else}
+          <button class="btn-outline ready-btn" disabled={!!busy} onclick={() => setReady(true)}>
+            {busy === 'ready' ? 'Marking…' : 'Ready for review'}
+          </button>
+          <p class="ready-hint">Marks {content.version.id} as waiting for the agent to pick up.</p>
+        {/if}
+      </div>
+    {/if}
 
     {#if isOlder}
       <div class="older-bar">
