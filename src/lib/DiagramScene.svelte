@@ -3,7 +3,7 @@
   import { layoutDiagram } from './layout.js';
   import { ICON_MINUS, ICON_PLUS } from './icons.js';
 
-  let { model, selectedId = null, noteCounts = {}, onSelect = () => {} } = $props();
+  let { model, selectedId = null, noteCounts = {}, linkCounts = {}, onSelect = () => {} } = $props();
 
   const PAD = 40;
   const MIN_FIT = 0.45;
@@ -55,19 +55,31 @@
 
   function handleClick(e) {
     const el = e.target.closest?.('.el');
-    if (!el) {
-      if (selectedId) onSelect(null);
+    if (el) {
+      pick(el);
       return;
     }
-    pick(el);
+    const link = e.target.closest?.('.edge-hit');
+    if (link) {
+      onSelect(`link:${link.dataset.link}`);
+      return;
+    }
+    if (selectedId) onSelect(null);
   }
 
   function handleKey(e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const el = e.target.closest?.('.el');
-    if (!el) return;
-    e.preventDefault();
-    pick(el);
+    if (el) {
+      e.preventDefault();
+      pick(el);
+      return;
+    }
+    const link = e.target.closest?.('.edge-hit');
+    if (link) {
+      e.preventDefault();
+      onSelect(`link:${link.dataset.link}`);
+    }
   }
 
   $effect(() => {
@@ -91,7 +103,10 @@
   const sx = (x) => fmt(x - layout.bounds.minX + PAD);
   const sy = (y) => fmt(y - layout.bounds.minY + PAD);
   const pointsOf = (lk) => lk.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ');
-  const isHot = (lk) => selectedId !== null && (lk.from === selectedId || lk.to === selectedId);
+  const linkIdOf = (lk) => `${lk.from}->${lk.to}`;
+  const selLink = $derived(selectedId && selectedId.startsWith('link:') ? selectedId.slice(5) : null);
+  const isHot = (lk) =>
+    selLink !== null ? selLink === linkIdOf(lk) : selectedId !== null && (lk.from === selectedId || lk.to === selectedId);
 </script>
 
 <div class="canvas-frame" role="group" aria-label="Rendered diagram: {layout.items.length} elements">
@@ -109,9 +124,19 @@
               </marker>
             </defs>
             {#each layout.links as lk (lk.from + '→' + lk.to)}
+              {@const id = linkIdOf(lk)}
               {@const hot = isHot(lk)}
-              <g class="edge" class:is-hot={hot} data-link={lk.from + '->' + lk.to}>
-                <polyline points={pointsOf(lk)} marker-end={hot ? 'url(#edge-arrow-hot)' : 'url(#edge-arrow)'} />
+              {@const count = linkCounts[id] ?? 0}
+              <g class="edge" class:is-hot={hot} class:is-selected={selLink === id} class:has-notes={count > 0} data-link={id}>
+                <polyline
+                  class="edge-hit"
+                  data-link={id}
+                  points={pointsOf(lk)}
+                  tabindex="0"
+                  role="button"
+                  aria-label="Link {lk.from} to {lk.to}{lk.label ? `, ${lk.label}` : ''}{count ? `, ${count} ${count === 1 ? 'note' : 'notes'}` : ''}"
+                />
+                <polyline class="edge-line" points={pointsOf(lk)} marker-end={hot ? 'url(#edge-arrow-hot)' : 'url(#edge-arrow)'} />
                 {#if lk.label && lk.labelAt}
                   <rect class="edge-label-bg" x={sx(lk.labelAt.x) - lk.labelW / 2} y={sy(lk.labelAt.y) - 9} width={lk.labelW} height={18} rx="4" />
                   <text class="edge-label" x={sx(lk.labelAt.x)} y={sy(lk.labelAt.y) + 4} text-anchor="middle">{lk.label}</text>
@@ -119,6 +144,18 @@
               </g>
             {/each}
           </svg>
+          {#each layout.links as lk (lk.from + '→' + lk.to)}
+            {@const id = linkIdOf(lk)}
+            {@const count = linkCounts[id] ?? 0}
+            {#if count > 0}
+              <span
+                class="edge-badge"
+                data-edge-badge={id}
+                aria-hidden="true"
+                style="left:{sx(lk.midAt.x)}px;top:{sy(lk.midAt.y)}px"
+              >{count}</span>
+            {/if}
+          {/each}
         {/if}
         {#each layout.items as it (it.id)}
           {@const count = noteCounts[it.id] ?? 0}

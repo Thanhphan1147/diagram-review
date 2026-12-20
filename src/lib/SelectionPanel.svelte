@@ -3,7 +3,7 @@
   import { fmtDateTime, plural } from './format.js';
   import { ICON_CLOSE } from './icons.js';
 
-  let { elements, annotations, selectedId, readOnly = false, onselect, onadd, onupdate, ondelete } = $props();
+  let { elements, links = [], annotations, selectedId, readOnly = false, onselect, onadd, onupdate, ondelete } = $props();
 
   let adding = $state(false);
   let draft = $state('');
@@ -14,8 +14,11 @@
   let error = $state('');
   let composerEl = $state(null);
 
-  let element = $derived(elements.find((e) => e.id === selectedId) ?? null);
-  let notes = $derived(annotations.filter((a) => a.elementId === selectedId));
+  // selectedId is either an element id or "link:<from->to>".
+  let linkKey = $derived(selectedId && selectedId.startsWith('link:') ? selectedId.slice(5) : null);
+  let link = $derived(linkKey ? (links.find((l) => `${l.from}->${l.to}` === linkKey) ?? null) : null);
+  let element = $derived(linkKey ? null : (elements.find((e) => e.id === selectedId) ?? null));
+  let notes = $derived(annotations.filter((a) => (linkKey ? a.linkId === linkKey : a.elementId === selectedId)));
   let childCount = $derived(elements.filter((e) => e.parentId === selectedId).length);
 
   // Root-most ancestor first, ending with the direct parent.
@@ -102,24 +105,33 @@
   }
 </script>
 
-{#if !element}
+{#if !element && !link}
   <div class="panel-empty">
-    <p class="panel-empty-title">Select an element</p>
-    <p class="panel-empty-sub">Click any box, text box, container or parent to read its notes and add one.</p>
+    <p class="panel-empty-title">Select an element or a link</p>
+    <p class="panel-empty-sub">Click any box, text box, container, parent or link to read its notes and add one.</p>
   </div>
 {:else}
   <div class="panel-head">
     <div class="panel-id">
-      <nav class="panel-crumbs" aria-label="Element path">
-        {#each ancestors as a (a.id)}
-          <button class="crumb-btn" onclick={() => onselect(a.id)}>{a.id}</button>
-          <span class="crumb-sep" aria-hidden="true">›</span>
-        {/each}
-        <span class="crumb-here" aria-current="true">{element.id}</span>
-      </nav>
-      <p class="panel-kind">
-        {element.kind === 'box' ? (childCount ? 'Container' : 'Box') : 'Text'}{#if childCount}<span aria-hidden="true"> · </span>{plural(childCount, 'child', 'children')}{/if}{#if notes.length}<span aria-hidden="true"> · </span>{plural(notes.length, 'note')}{/if}
-      </p>
+      {#if link}
+        <nav class="panel-crumbs" aria-label="Link">
+          <span class="crumb-here" aria-current="true">{link.from} → {link.to}</span>
+        </nav>
+        <p class="panel-kind">
+          Link{#if link.label}<span aria-hidden="true"> · </span>“{link.label}”{/if}{#if notes.length}<span aria-hidden="true"> · </span>{plural(notes.length, 'note')}{/if}
+        </p>
+      {:else}
+        <nav class="panel-crumbs" aria-label="Element path">
+          {#each ancestors as a (a.id)}
+            <button class="crumb-btn" onclick={() => onselect(a.id)}>{a.id}</button>
+            <span class="crumb-sep" aria-hidden="true">›</span>
+          {/each}
+          <span class="crumb-here" aria-current="true">{element.id}</span>
+        </nav>
+        <p class="panel-kind">
+          {element.kind === 'box' ? (childCount ? 'Container' : 'Box') : 'Text'}{#if childCount}<span aria-hidden="true"> · </span>{plural(childCount, 'child', 'children')}{/if}{#if notes.length}<span aria-hidden="true"> · </span>{plural(notes.length, 'note')}{/if}
+        </p>
+      {/if}
     </div>
     <button class="icon-btn panel-close" aria-label="Clear selection" onclick={() => onselect(null)}>
       {@html ICON_CLOSE}
@@ -127,7 +139,7 @@
   </div>
 
   {#if notes.length === 0}
-    <p class="panel-none">No notes on this element yet.</p>
+    <p class="panel-none">No notes on this {link ? 'link' : 'element'} yet.</p>
   {:else}
     <ul class="note-list">
       {#each notes as note (note.id)}

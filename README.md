@@ -29,10 +29,16 @@ no other runtime dependencies.
   (stored `x`/`y` of top-level boxes are ignored while links exist). Each layer
   is ordered to reduce edge crossings, and every long or backward link is
   routed through a clear corridor around the blocks or a lane in a column gap,
-  so a link never runs across a block. Children keep their offsets inside their
-  parent; captions (top-level text) sit under the graph; unlinked boxes get a
-  trailing column. Links touching the selected element highlight in the accent.
-  A model without links renders at its explicit coordinates exactly as before.
+  so a link never runs across a block. Links never overlap each other either:
+  links leaving or entering the same side of a box get their own port on a
+  shared grid (exits and entries sit on different residue classes), every
+  vertical lane in a gap has its own x, and every corridor its own y. Children
+  keep their offsets inside their parent; captions (top-level text) sit under
+  the graph; unlinked boxes get a trailing column. A link is selectable — click
+  it (or Tab to it and press Enter) to open its notes in the panel; links
+  touching the selected element highlight in the accent and a link with notes
+  carries a count badge. A model without links renders at its explicit
+  coordinates exactly as before.
 - **Element selection.** The canvas stays static — no drag, no in-browser text
   editing — but every element is selectable: click/tap any box, text box,
   container or parent (or Tab to it and press Enter). Clicking the already
@@ -41,12 +47,14 @@ no other runtime dependencies.
   notes written on that element. An element with notes carries a small count
   badge on the canvas. On wide screens the panel is a rail beside the canvas;
   below 980px it opens under the canvas in normal flow (it never covers the
-  diagram) and scrolls into view when an element is selected.
-- **Notes.** Selecting an element shows its existing annotations and an
-  **Add annotation** button; notes can be edited and deleted from the panel
-  (delete asks for confirmation). One note type, bound to one element of one
-  version. Notes on an older version are read-only — the panel shows them but
-  hides add/edit/delete and the API refuses writes with `409 version_not_head`.
+  diagram) and scrolls into view when an element or link is selected.
+- **Notes.** Selecting an element **or a link** shows its existing annotations
+  and an **Add annotation** button; notes can be edited and deleted from the
+  panel (delete asks for confirmation). One note type, bound to one element or
+  one link of one version; a link with notes carries a count badge on the line.
+  Notes on an older version are read-only — the panel shows them but hides
+  add/edit/delete and the API refuses writes with `409 version_not_head`.
+  Adding any note (element or link) clears the ready flag on the head.
 - **Versions.** A version strip on the viewer and a History sheet; an older
   version opens read-only with a banner and a link back to head.
 - **Ready for review.** On the head version a **Ready for review** button marks
@@ -117,10 +125,13 @@ deterministic and never runs a link across a non-endpoint block. Widths and
 heights still come from the model; a link that fails validation is rejected at
 write time, not ignored.
 
-Annotations are `{ id, versionId, elementId, comment, createdAt, updatedAt }`:
-one note type, bound to an element of an immutable version — no text ranges.
-Ids are `a1`, `a2`, … and are never reused. Writes are only accepted on the
-head version; notes on older versions are read-only.
+Annotations are `{ id, versionId, elementId | linkId, comment, createdAt,
+updatedAt }`: one note type, bound to exactly one element **or** one link of an
+immutable version — no text ranges. `linkId` is `"<from>-><to>"` for a link in
+that version's model (e.g. `"draft->review"`). Ids are `a1`, `a2`, … shared by
+both kinds and never reused. Writes are only accepted on the head version;
+notes on older versions are read-only. Counts (`annotationCount`) include both
+kinds.
 
 A version is `{ id, createdAt, note, elementCount, annotationCount, baseId,
 isHead }` — `baseId` is the version an agent revision was generated from
@@ -137,7 +148,7 @@ fromNote, to, reason, by }`, stored oldest first.
 - `GET /api/diagrams/:slug/content?version=vN|head` → `{ slug, title, version, model, ready, readyAt }` (ready only on the head) | `404 diagram_not_found` / `version_not_found`
 - `GET /api/diagrams/:slug/versions` → `{ slug, title, versions }` (newest first)
 - `GET /api/diagrams/:slug/annotations?version=vN|head` → `{ slug, version, isHead, annotations: [...] }` (oldest first)
-- `POST /api/diagrams/:slug/annotations` `{ elementId, comment, versionId? }` → `201 { annotation }` (clears the ready flag on the head) | `400 invalid_element` / `invalid_comment` / `invalid_request` | `409 version_not_head`
+- `POST /api/diagrams/:slug/annotations` `{ elementId | linkId, comment, versionId? }` → `201 { annotation }` (exactly one of `elementId`/`linkId`; clears the ready flag on the head) | `400 invalid_element` / `invalid_link` / `invalid_comment` / `invalid_request` | `409 version_not_head`
 - `PATCH /api/diagrams/:slug/annotations/:id` `{ comment }` → `{ annotation }` | `404 annotation_not_found` | `409 version_not_head`
 - `DELETE /api/diagrams/:slug/annotations/:id` → `{ deleted, versionId, elementId }` | `404 annotation_not_found` | `409 version_not_head`
 - `GET /api/diagrams/:slug/ready` → `{ slug, ready, readyAt, headVersionId, annotationCount }` with `Cache-Control: no-store` and an `ETag`; a matching `If-None-Match` answers `304`. This is the poll an agent makes.

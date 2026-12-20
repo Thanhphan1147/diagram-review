@@ -69,6 +69,34 @@ function linkCrossings(links) {
   return count;
 }
 
+/** Pairs of segments from different links that run along the same line and overlap. */
+function overlappingSegments(links) {
+  const segs = [];
+  links.forEach((lk) => {
+    for (let i = 0; i + 1 < lk.points.length; i += 1) segs.push({ lk, a: lk.points[i], b: lk.points[i + 1] });
+  });
+  const hits = [];
+  for (let i = 0; i < segs.length; i += 1) {
+    for (let j = i + 1; j < segs.length; j += 1) {
+      const s = segs[i];
+      const t = segs[j];
+      if (s.lk === t.lk) continue;
+      const sH = Math.abs(s.a.y - s.b.y) < EPS;
+      const tH = Math.abs(t.a.y - t.b.y) < EPS;
+      const sV = Math.abs(s.a.x - s.b.x) < EPS;
+      const tV = Math.abs(t.a.x - t.b.x) < EPS;
+      if (sH && tH && Math.abs(s.a.y - t.a.y) < EPS) {
+        const overlap = Math.min(Math.max(s.a.x, s.b.x), Math.max(t.a.x, t.b.x)) - Math.max(Math.min(s.a.x, s.b.x), Math.min(t.a.x, t.b.x));
+        if (overlap > 0.5) hits.push(`${s.lk.from}->${s.lk.to} overlaps ${t.lk.from}->${t.lk.to} (horizontal)`);
+      } else if (sV && tV && Math.abs(s.a.x - t.a.x) < EPS) {
+        const overlap = Math.min(Math.max(s.a.y, s.b.y), Math.max(t.a.y, t.b.y)) - Math.max(Math.min(s.a.y, s.b.y), Math.min(t.a.y, t.b.y));
+        if (overlap > 0.5) hits.push(`${s.lk.from}->${s.lk.to} overlaps ${t.lk.from}->${t.lk.to} (vertical)`);
+      }
+    }
+  }
+  return hits;
+}
+
 test('without links the explicit coordinates are kept and links is empty', () => {
   const layout = layoutDiagram({ elements: [box('a', { x: 30, y: 40 }), box('b', { x: 300, y: 100 })] });
   assert.equal(layout.links.length, 0);
@@ -213,6 +241,42 @@ test('children follow their arranged parent; captions and unlinked boxes are pla
   assert.deepEqual(boxHits(layout), []);
 });
 
+test('links never share a line: fan-out and fan-in stubs leave and enter at their own ports', () => {
+  const layout = layoutDiagram({
+    elements: [box('a'), box('b'), box('c'), box('d')],
+    links: [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }, { from: 'b', to: 'd', label: 'left' }, { from: 'c', to: 'd', label: 'right' }],
+  });
+  const pos = Object.fromEntries(layout.items.map((i) => [i.id, i]));
+  const outs = layout.links.filter((l) => l.from === 'a');
+  const ins = layout.links.filter((l) => l.to === 'd');
+  assert.equal(new Set(outs.map((l) => l.points[0].y)).size, 2, 'the two exits start at different y on a’s right side');
+  assert.equal(new Set(ins.map((l) => l.points[ins[0].points.length - 1].y)).size, 2, 'the two entries land at different y on d’s left side');
+  for (const l of layout.links) {
+    assert.ok(Math.abs(l.points[0].x - (pos[l.from].x + pos[l.from].width)) < EPS, 'leaves the right side of its source');
+    assert.ok(Math.abs(l.points[l.points.length - 1].x - pos[l.to].x) < EPS, 'enters the left side of its target');
+  }
+  assert.deepEqual(overlappingSegments(layout.links), []);
+  assert.deepEqual(boxHits(layout), []);
+});
+
+test('links that cross paths do not overlap: corridors, lanes and stubs all stay on their own line', () => {
+  const layout = layoutDiagram({
+    elements: [box('a'), box('b'), box('c'), box('d'), box('e')],
+    links: [
+      { from: 'a', to: 'b' },
+      { from: 'a', to: 'd' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'a', label: 'loop' },
+      { from: 'd', to: 'c', label: 'merge' },
+      { from: 'a', to: 'c' },
+      { from: 'b', to: 'e' },
+    ],
+  });
+  assert.deepEqual(overlappingSegments(layout.links), []);
+  assert.deepEqual(boxHits(layout), []);
+  assert.equal(layout.links.length, 7);
+});
+
 test('auto layout is deterministic for the same input', () => {
   const model = {
     elements: [box('a'), box('b'), box('c'), box('d'), box('e'), text('cap')],
@@ -255,6 +319,7 @@ test('random linked graphs: links never cross a non-endpoint block and blocks ne
     const layout = layoutDiagram({ elements, links });
     assert.equal(layout.links.length, links.length);
     assert.deepEqual(boxHits(layout), [], `graph ${t}`);
+    assert.deepEqual(overlappingSegments(layout.links), [], `graph ${t}`);
     const boxes = layout.items.filter((i) => i.kind === 'box');
     for (let i = 0; i < boxes.length; i += 1) {
       for (let j = i + 1; j < boxes.length; j += 1) {

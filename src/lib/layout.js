@@ -49,6 +49,29 @@ function simplify(points) {
   return out;
 }
 
+/** Point half-way along an orthogonal polyline (by arc length). */
+function polylineMidpoint(points) {
+  const lengths = [];
+  let total = 0;
+  for (let i = 0; i + 1 < points.length; i += 1) {
+    const d = Math.abs(points[i + 1].x - points[i].x) + Math.abs(points[i + 1].y - points[i].y);
+    lengths.push(d);
+    total += d;
+  }
+  if (!total) return { x: points[0].x, y: points[0].y };
+  let left = total / 2;
+  for (let i = 0; i < lengths.length; i += 1) {
+    if (left <= lengths[i]) {
+      const a = points[i];
+      const b = points[i + 1];
+      const t = lengths[i] ? left / lengths[i] : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    left -= lengths[i];
+  }
+  return { x: points[points.length - 1].x, y: points[points.length - 1].y };
+}
+
 /** DFS back edges: they close a cycle and are laid out right-to-left. */
 function findBackEdges(n, edges) {
   const adj = Array.from({ length: n }, () => []);
@@ -282,6 +305,56 @@ function arrangeGraph(nodes, links) {
     r.corridorY = bandH + CORRIDOR_OFFSET + k * CORRIDOR_PITCH;
   });
 
+  // --- Ports: links leaving or entering the same side of a box get their own
+  // y on that side, so no two links share a stub along the box edge. ---
+  const exitRoutes = Array.from({ length: n }, () => []);
+  const entryRoutes = Array.from({ length: n }, () => []);
+  for (const r of routes) {
+    exitRoutes[r.e.from].push(r);
+    entryRoutes[r.e.to].push(r);
+  }
+  // Ports are quantised to two residue classes of a 6px grid: exits sit on
+  // multiples of 6, entries on multiples of 6 plus 3. An exit stub and an entry
+  // stub therefore never share a y, so no two horizontal stubs can overlap.
+  const EXIT_RESIDUE = 0;
+  const ENTRY_RESIDUE = 3;
+  const portYs = (v, count, residue) => {
+    const node = nodes[v];
+    const lo = cy[v] - node.height / 2 + 3;
+    const hi = cy[v] + node.height / 2 - 3;
+    const slots = [];
+    for (let y = Math.ceil((lo - residue) / 6) * 6 + residue; y <= hi; y += 6) slots.push(y);
+    if (slots.length >= count) {
+      const used = new Set();
+      const out = [];
+      for (let k = 0; k < count; k += 1) {
+        const ideal = count === 1 ? cy[v] : lo + ((hi - lo) * (k + 1)) / (count + 1);
+        let best = null;
+        for (const s of slots) {
+          if (used.has(s)) continue;
+          if (best === null || Math.abs(s - ideal) < Math.abs(best - ideal)) best = s;
+        }
+        used.add(best);
+        out.push(best);
+      }
+      return out;
+    }
+    // Very short box with more links than grid slots: fall back to fractions.
+    return Array.from({ length: count }, (_, k) => lo + ((hi - lo) * (k + 1)) / (count + 1));
+  };
+  for (let v = 0; v < n; v += 1) {
+    exitRoutes[v].sort((a, b) => cy[a.e.to] - cy[b.e.to] || a.e.index - b.e.index);
+    const sy = portYs(v, exitRoutes[v].length, EXIT_RESIDUE);
+    exitRoutes[v].forEach((r, k) => {
+      r.sy = sy[k];
+    });
+    entryRoutes[v].sort((a, b) => cy[a.e.from] - cy[b.e.from] || a.e.index - b.e.index);
+    const ty = portYs(v, entryRoutes[v].length, ENTRY_RESIDUE);
+    entryRoutes[v].forEach((r, k) => {
+      r.ty = ty[k];
+    });
+  }
+
   // --- Allocate a vertical lane in every gap the edge uses ---
   const gapSegs = new Map(); // gap key -> [{ r, role, y1, y2 }]
   const addSeg = (key, seg) => {
@@ -290,10 +363,10 @@ function arrangeGraph(nodes, links) {
   };
   for (const r of routes) {
     if (r.short) {
-      addSeg(gapKeyAfter(r.la), { r, role: 'short', y1: cy[r.e.from], y2: cy[r.e.to] });
+      addSeg(gapKeyAfter(r.la), { r, role: 'short', y1: r.sy, y2: r.ty });
     } else {
-      addSeg(gapKeyAfter(r.la), { r, role: 'src', y1: cy[r.e.from], y2: r.corridorY });
-      addSeg(gapKeyBefore(r.lb), { r, role: 'tgt', y1: cy[r.e.to], y2: r.corridorY });
+      addSeg(gapKeyAfter(r.la), { r, role: 'src', y1: r.sy, y2: r.corridorY });
+      addSeg(gapKeyBefore(r.lb), { r, role: 'tgt', y1: r.ty, y2: r.corridorY });
     }
   }
   for (const segs of gapSegs.values()) {
@@ -370,9 +443,9 @@ function arrangeGraph(nodes, links) {
     const fromPos = pos.get(fromNode.id);
     const toPos = pos.get(toNode.id);
     const sx = fromPos.x + fromNode.width;
-    const sy = cy[r.e.from];
+    const sy = r.sy;
     const tx = toPos.x;
-    const ty = cy[r.e.to];
+    const ty = r.ty;
     let points;
     if (r.short) {
       const lx = laneX.get(segOf(r, 'short'));
@@ -399,6 +472,7 @@ function arrangeGraph(nodes, links) {
       r.labelAt = r.e.label ? { x: (srcX + tgtX) / 2, y: cyLine - 13 } : null;
     }
     r.points = simplify(points);
+    r.midAt = polylineMidpoint(r.points);
   }
 
   return {
@@ -410,6 +484,7 @@ function arrangeGraph(nodes, links) {
       points: r.points,
       labelAt: r.labelAt,
       labelW: r.labelW,
+      midAt: r.midAt,
     })),
   };
 }
