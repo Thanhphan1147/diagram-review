@@ -16,10 +16,39 @@ const CORRIDOR_PITCH = 26; // corridor lanes apart (leaves room for labels)
 const LABEL_CHAR_W = 6.3; // edge label glyph width at 11.5px
 const LABEL_PAD = 14;
 
+// Greedy word wrap, matching how the browser wraps `white-space: pre-wrap`
+// text at spaces (and breaks a word that is wider than the line).
 export function estimateTextHeight(text, width) {
   const perLine = Math.max(1, Math.floor(width / CHAR_W));
   let lines = 0;
-  for (const para of String(text ?? '').split('\n')) lines += Math.max(1, Math.ceil(para.length / perLine));
+  for (const para of String(text ?? '').split('\n')) {
+    if (para.length <= perLine) {
+      lines += 1;
+      continue;
+    }
+    let cur = 0;
+    let n = 1;
+    for (const word of para.split(' ')) {
+      if (word.length === 0) continue;
+      const need = cur === 0 ? word.length : cur + 1 + word.length;
+      if (need <= perLine) {
+        cur = need;
+        continue;
+      }
+      if (word.length > perLine) {
+        if (cur > 0) {
+          n += 1;
+          cur = 0;
+        }
+        n += Math.floor((word.length - 1) / perLine);
+        cur = word.length % perLine || perLine;
+        continue;
+      }
+      n += 1;
+      cur = word.length;
+    }
+    lines += n;
+  }
   return lines * LINE_H;
 }
 
@@ -528,6 +557,52 @@ export function layoutDiagram(model) {
       index,
     };
   });
+
+  // Text wraps to the height estimateTextHeight gives it. When a wrapped line
+  // is taller than the slot the model left for it, push the siblings below it
+  // down and grow the parent box, so wrapped text never overlaps the next row.
+  const byIdBase = new Map(base.map((b) => [b.id, b]));
+  const kidsOf = new Map();
+  for (const b of base) {
+    if (!b.parentId) continue;
+    if (!kidsOf.has(b.parentId)) kidsOf.set(b.parentId, []);
+    kidsOf.get(b.parentId).push(b);
+  }
+  // Deepest parents first, so a grown nested box feeds its own parent's reflow.
+  const parents = [...kidsOf.keys()].sort((a, b) => (byIdBase.get(b)?.depth ?? 0) - (byIdBase.get(a)?.depth ?? 0));
+  for (const pid of parents) {
+    const parent = byIdBase.get(pid);
+    const kids = kidsOf.get(pid).slice().sort((a, b) => a.ry - b.ry || a.index - b.index);
+    const origRy = new Map(kids.map((k) => [k, k.ry]));
+    // Bottom padding the model left inside its box, measured on the original rows.
+    let pad = 0;
+    if (parent && parent.kind === 'box') {
+      const origBottom = Math.max(...kids.map((k) => origRy.get(k) + k.height));
+      pad = Math.max(0, parent.height - origBottom);
+    }
+    let shift = 0;
+    let prevBottom = -Infinity;
+    let prevStoredY = null;
+    for (const k of kids) {
+      const storedY = origRy.get(k);
+      let y = storedY + shift;
+      if (prevStoredY !== null) {
+        const gap = Math.max(2, storedY - prevStoredY - LINE_H);
+        const need = prevBottom + gap;
+        if (y < need) {
+          shift += need - y;
+          y = need;
+        }
+      }
+      k.ry = y;
+      prevBottom = y + k.height;
+      prevStoredY = storedY;
+    }
+    if (parent && parent.kind === 'box') {
+      const bottom = Math.max(...kids.map((k) => k.ry + k.height));
+      parent.height = Math.max(parent.height, Math.ceil(bottom + pad));
+    }
+  }
 
   // Links only drive the layout when both ends are top-level boxes.
   const links = rawLinks.filter((l) => {

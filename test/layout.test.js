@@ -45,6 +45,60 @@ test('text elements without a height are measured from their text and width', ()
   assert.equal(bounds.width, 140);
 });
 
+test('text wrapping is word-aware, not a plain character count', () => {
+  // 50px wide at 7.1px per glyph fits 7 characters: each 4-letter word takes its
+  // own line, so three lines — a flat char count would have said two.
+  assert.equal(estimateTextHeight('aaaa bbbb cccc', 50), 3 * 21);
+  assert.equal(estimateTextHeight('aaaa bbbb', 50), 2 * 21);
+  assert.equal(estimateTextHeight('a'.repeat(15), 50), 3 * 21);
+});
+
+test('a wrapped child text pushes the rows below it down and grows its box', () => {
+  const { items } = layoutDiagram({
+    elements: [
+      { id: 'box', kind: 'box', x: 0, y: 0, width: 200, height: 120, text: 'Box' },
+      { id: 'a', kind: 'text', parentId: 'box', x: 10, y: 30, width: 140, text: 'short' },
+      { id: 'b', kind: 'text', parentId: 'box', x: 10, y: 53, width: 140, text: 'a long line that wraps onto two lines here' },
+      { id: 'c', kind: 'text', parentId: 'box', x: 10, y: 76, width: 140, text: 'after' },
+    ],
+  });
+  const get = (id) => items.find((i) => i.id === id);
+  const a = get('a');
+  const b = get('b');
+  const c = get('c');
+  const box = get('box');
+  assert.equal(a.y, 30);
+  assert.equal(b.y, 53);
+  assert.equal(b.height, 63); // 3 wrapped lines
+  assert.equal(c.y, 53 + 63 + 2); // pushed down, original 2px gap kept
+  assert.equal(box.height, c.y + c.height + 4); // grew, original 4px bottom padding kept
+});
+
+test('auto layout arranges boxes by their grown height (wrapped children never collide)', () => {
+  const { items } = layoutDiagram({
+    elements: [
+      { id: 'a', kind: 'box', x: 0, y: 0, width: 200, height: 100, text: 'A' },
+      { id: 'a1', kind: 'text', parentId: 'a', x: 10, y: 30, width: 180, text: 'one line that is long enough to wrap onto two lines in this box' },
+      { id: 'a2', kind: 'text', parentId: 'a', x: 10, y: 53, width: 180, text: 'second row' },
+      { id: 'b', kind: 'box', x: 0, y: 0, width: 200, height: 100, text: 'B' },
+      { id: 'c', kind: 'box', x: 0, y: 0, width: 200, height: 100, text: 'C' },
+    ],
+    links: [
+      { from: 'a', to: 'c' },
+      { from: 'b', to: 'c' },
+    ],
+  });
+  const get = (id) => items.find((i) => i.id === id);
+  const a = get('a');
+  const b = get('b');
+  const a2 = get('a2');
+  assert.ok(a.height > 100);
+  assert.ok(a2.y + a2.height <= a.height);
+  // a and b share the first column; b sits below a's grown height.
+  assert.equal(a.x, b.x);
+  assert.ok(b.y >= a.y + a.height, `b.y=${b.y} a bottom=${a.y + a.height}`);
+});
+
 test('an empty model lays out to empty bounds', () => {
   assert.deepEqual(layoutDiagram({ elements: [] }), {
     items: [],

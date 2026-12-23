@@ -19,7 +19,11 @@ no other runtime dependencies.
   count and update time; a sidebar lists diagrams on every screen.
 - **Static viewer.** The model is rendered read-only: boxes (optionally
   labelled), text boxes that wrap at their width, and nested children
-  positioned relative to their parent box. Zoom controls (in / out / Fit) fit
+  positioned relative to their parent box. Wrapping is word-aware and measured
+  the same way the browser wraps: when a row wraps to more lines than the model
+  left room for, the rows below it are pushed down (keeping their original gap)
+  and the parent box grows to hold them, so a long line never overlaps the next
+  row or spills out of its box. Zoom controls (in / out / Fit) fit
   the scene to the canvas well; below 60% the well scrolls instead of shrinking
   text into illegibility.
 - **Links and auto arrangement.** A model may carry `links` (`{ from, to,
@@ -33,7 +37,8 @@ no other runtime dependencies.
   links leaving or entering the same side of a box get their own port on a
   shared grid (exits and entries sit on different residue classes), every
   vertical lane in a gap has its own x, and every corridor its own y. Children
-  keep their offsets inside their parent; captions (top-level text) sit under
+  keep their offsets inside their parent (pushed down where a wrapped row needs
+  the room); captions (top-level text) sit under
   the graph; unlinked boxes get a trailing column. A link is selectable — click
   it (or Tab to it and press Enter) to open its notes in the panel; links
   touching the selected element highlight in the accent and a link with notes
