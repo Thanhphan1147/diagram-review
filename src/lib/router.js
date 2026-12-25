@@ -1,7 +1,10 @@
 export function parseRoute() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(location.search);
-  if (path === '/') return { name: 'list' };
+  if (path === '/') {
+    const tags = params.getAll('tag').map((t) => t.trim().toLowerCase()).filter(Boolean);
+    return { name: 'list', tags };
+  }
   const m = /^\/diagram\/([^/]+)$/.exec(path);
   if (m) return { name: 'diagram', slug: decodeURIComponent(m[1]), version: params.get('v') || null };
   return { name: 'missing' };
@@ -21,6 +24,11 @@ export function handleNav(e, href) {
 }
 
 const seg = (s) => encodeURIComponent(s);
+
+export function listUrl(tags = []) {
+  const q = tags.map((t) => `tag=${seg(t)}`).join('&');
+  return q ? `/?${q}` : '/';
+}
 
 export function diagramUrl(slug, versionId) {
   const base = `/diagram/${seg(slug)}`;

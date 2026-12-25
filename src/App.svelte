@@ -25,9 +25,10 @@
       app.diagrams.status = app.diagrams.items.length ? 'refreshing' : 'loading';
       app.diagrams.error = null;
       try {
-        const { diagrams } = await api.diagrams();
+        const [{ diagrams }, tagsRes] = await Promise.all([api.diagrams(route.tags ?? []), api.tags().catch(() => ({ tags: [] }))]);
         if (mySeq !== seq) return;
         app.diagrams.items = diagrams;
+        app.allTags = tagsRes.tags ?? [];
         app.diagrams.status = 'ready';
       } catch (err) {
         if (mySeq !== seq) return;
@@ -45,12 +46,13 @@
       app.diagram.status = 'loading';
       app.diagram.error = null;
       try {
-        const [listRes, metaRes, contentRes, annRes, evRes] = await Promise.all([
+        const [listRes, metaRes, contentRes, annRes, evRes, tagsRes] = await Promise.all([
           api.diagrams().catch(() => null),
           api.diagram(route.slug),
           api.content(route.slug, route.version),
           api.annotations(route.slug, route.version),
           api.events(route.slug).catch(() => ({ events: [] })),
+          api.tags().catch(() => ({ tags: [] })),
         ]);
         if (mySeq !== seq) return;
         if (listRes) {
@@ -61,6 +63,7 @@
         app.diagram.content = contentRes;
         app.diagram.annotations = annRes.annotations;
         app.diagram.events = evRes.events ?? [];
+        app.allTags = tagsRes.tags ?? [];
         app.diagram.status = 'ready';
       } catch (err) {
         if (mySeq !== seq) return;
