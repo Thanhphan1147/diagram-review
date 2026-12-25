@@ -1611,3 +1611,72 @@ a {
     font-size: 16px;
   }
 }
+
+/* ---------- Step 4: links and auto arrangement ---------- */
+
+.edge-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.edge .edge-line {
+  fill: none;
+  stroke: #aab3b8;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.edge.is-hot .edge-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.edge.is-selected .edge-line {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+/* Invisible wide stroke so a link is easy to click or tab to. */
+.edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.edge:has(.edge-hit:focus-visible) .edge-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.edge-badge {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.edge-label-bg {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.edge-label {
+  font-family: var(--font);
+  font-size: 11.5px;
+  fill: var(--muted);
+}
+.edge.is-hot .edge-label {
+  fill: var(--accent-ink);
+}

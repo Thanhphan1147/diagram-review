@@ -1,0 +1,86 @@
+{
+  "slug": "branching-flow",
+  "title": "Branching flow",
+  "model": {
+    "elements": [
+      {
+        "id": "draft",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 190,
+        "height": 84,
+        "tone": "neutral",
+        "text": "Author drafts"
+      },
+      {
+        "id": "check",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 190,
+        "height": 84,
+        "tone": "muted",
+        "text": "Schema check"
+      },
+      {
+        "id": "review",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 230,
+        "height": 104,
+        "tone": "accent",
+        "text": "Reviewer notes"
+      },
+      {
+        "id": "agent",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 200,
+        "height": 84,
+        "tone": "neutral",
+        "text": "Agent revision"
+      },
+      {
+        "id": "ready",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 170,
+        "height": 84,
+        "tone": "warn",
+        "text": "Ready"
+      },
+      {
+        "id": "publish",
+        "kind": "box",
+        "x": 0,
+        "y": 0,
+        "width": 160,
+        "height": 84,
+        "tone": "neutral",
+        "text": "Merged"
+      },
+      {
+        "id": "caption",
+        "kind": "text",
+        "x": 0,
+        "y": 0,
+        "width": 760,
+        "tone": "neutral",
+        "text": "Stored x and y are ignored when a model has links: the blocks are layered from the links, ordered to reduce crossings, and long links (draft to ready) take a corridor around the blocks."
+      }
+    ],
+    "links": [
+      { "from": "draft", "to": "check" },
+      { "from": "check", "to": "review" },
+      { "from": "review", "to": "agent", "label": "needs a revision" },
+      { "from": "agent", "to": "review", "label": "revised" },
+      { "from": "review", "to": "ready", "label": "approved" },
+      { "from": "draft", "to": "ready", "label": "fast-track" },
+      { "from": "ready", "to": "publish", "label": "merged" }
+    ]
+  }
+}

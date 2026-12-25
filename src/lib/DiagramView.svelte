@@ -18,12 +18,22 @@
   // fetched once per navigation; meta is refreshed after every note change).
   let versionInfo = $derived(meta?.versions?.find((v) => v.id === content?.version.id) ?? content?.version ?? null);
   let elements = $derived(content?.model?.elements ?? []);
+  let links = $derived(content?.model?.links ?? []);
   let annotations = $derived(app.diagram.annotations ?? []);
   let selectedId = $derived(app.diagram.selection);
-  let selectedElement = $derived(elements.find((e) => e.id === selectedId) ?? null);
+  let selectedElement = $derived(selectedId && !selectedId.startsWith('link:') ? (elements.find((e) => e.id === selectedId) ?? null) : null);
+  let selectedLink = $derived(
+    selectedId && selectedId.startsWith('link:') ? (links.find((l) => `${l.from}->${l.to}` === selectedId.slice(5)) ?? null) : null,
+  );
+  let hasSelection = $derived(!!selectedElement || !!selectedLink);
   let noteCounts = $derived.by(() => {
     const counts = {};
-    for (const a of annotations) counts[a.elementId] = (counts[a.elementId] ?? 0) + 1;
+    for (const a of annotations) if (a.elementId !== undefined) counts[a.elementId] = (counts[a.elementId] ?? 0) + 1;
+    return counts;
+  });
+  let linkCounts = $derived.by(() => {
+    const counts = {};
+    for (const a of annotations) if (a.linkId !== undefined) counts[a.linkId] = (counts[a.linkId] ?? 0) + 1;
     return counts;
   });
 
@@ -68,9 +78,11 @@
     }
   }
 
-  async function addNote(elementId, comment) {
+  async function addNote(targetId, comment) {
     const wasReady = content.ready;
-    const { annotation } = await api.createAnnotation(app.diagram.slug, { elementId, comment });
+    // targetId is an element id or "link:<from->to>".
+    const body = targetId.startsWith('link:') ? { linkId: targetId.slice(5), comment } : { elementId: targetId, comment };
+    const { annotation } = await api.createAnnotation(app.diagram.slug, body);
     app.diagram.annotations = [...annotations, annotation];
     // The server clears the ready flag on a new note; reflect it without a fetch.
     if (wasReady) app.diagram.content = { ...content, ready: false, readyAt: null };
@@ -171,15 +183,16 @@
       <p class="sr-only" role="status">Loading version</p>
     {/if}
 
-    <p class="select-hint">Tap an element to read its notes and add one.</p>
+    <p class="select-hint">Tap an element or a link to read its notes and add one.</p>
 
-    <div class="work" class:has-selection={!!selectedElement}>
-      <DiagramScene model={content.model} {selectedId} {noteCounts} onSelect={select} />
-      <aside class="panel" aria-label="Element notes">
-        {#if selectedElement}
+    <div class="work" class:has-selection={hasSelection}>
+      <DiagramScene model={content.model} {selectedId} {noteCounts} {linkCounts} onSelect={select} />
+      <aside class="panel" aria-label="Notes">
+        {#if selectedElement || selectedLink}
           {#key selectedId}
             <SelectionPanel
               {elements}
+              {links}
               {annotations}
               {selectedId}
               readOnly={isOlder}
@@ -191,8 +204,8 @@
           {/key}
         {:else}
           <div class="panel-empty">
-            <p class="panel-empty-title">Select an element</p>
-            <p class="panel-empty-sub">Click any box, text box, container or parent to read its notes and add one.</p>
+            <p class="panel-empty-title">Select an element or a link</p>
+            <p class="panel-empty-sub">Click any box, text box, container, parent or link to read its notes and add one.</p>
           </div>
         {/if}
       </aside>

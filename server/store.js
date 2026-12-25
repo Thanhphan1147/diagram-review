@@ -16,7 +16,7 @@ const MAX_NOTE = 300;
 const MAX_COMMENT = 2000;
 const VERSION_ID = /^v([1-9][0-9]*)$/;
 const ANNOTATION_ID = /^a([1-9][0-9]*)$/;
-const ANNOTATION_KEYS = new Set(['versionId', 'elementId', 'comment']);
+const ANNOTATION_KEYS = new Set(['versionId', 'elementId', 'linkId', 'comment']);
 const MAX_REASON = 1000;
 const READY_KEYS = new Set(['versionId']);
 const AGENT_VERSION_KEYS = new Set(['baseId', 'model', 'note']);
@@ -371,18 +371,38 @@ export function createStore({ samplesDir, dataDir }) {
     }
     const meta = requireMeta(slug);
     const version = requireHeadVersion(meta, body.versionId);
-    if (typeof body.elementId !== 'string' || body.elementId.length === 0) {
-      throw new HttpError(400, 'invalid_element', 'elementId must be an element id');
+    const hasElement = body.elementId !== undefined;
+    const hasLink = body.linkId !== undefined;
+    if (hasElement && hasLink) {
+      throw new HttpError(400, 'invalid_request', 'Send either elementId or linkId, not both');
+    }
+    if (!hasElement && !hasLink) {
+      throw new HttpError(400, 'invalid_element', 'elementId must be an element id — or linkId must be a link id');
     }
     const model = readVersionModel(slug, version.id);
-    if (!model.elements.some((el) => el.id === body.elementId)) {
-      throw new HttpError(400, 'invalid_element', `Version ${version.id} has no element "${body.elementId}"`);
+    let target;
+    if (hasLink) {
+      if (typeof body.linkId !== 'string' || body.linkId.length === 0) {
+        throw new HttpError(400, 'invalid_link', 'linkId must be a link id of the form "from->to"');
+      }
+      const link = (model.links ?? []).find((l) => `${l.from}->${l.to}` === body.linkId);
+      if (!link) throw new HttpError(400, 'invalid_link', `Version ${version.id} has no link "${body.linkId}"`);
+      target = { linkId: body.linkId };
+    } else {
+      if (typeof body.elementId !== 'string' || body.elementId.length === 0) {
+        throw new HttpError(400, 'invalid_element', 'elementId must be an element id');
+      }
+      if (!model.elements.some((el) => el.id === body.elementId)) {
+        throw new HttpError(400, 'invalid_element', `Version ${version.id} has no element "${body.elementId}"`);
+      }
+      target = { elementId: body.elementId };
     }
     const comment = commentOrThrow(body.comment);
     const data = readAnnotations(slug);
     const id = takeAnnotationNumber(meta, data.annotations);
     const now = stamp();
-    const annotation = { id, versionId: version.id, elementId: body.elementId, comment, createdAt: now, updatedAt: now };
+    // A note targets one thing: an element, or a link ("from->to").
+    const annotation = { id, versionId: version.id, ...target, comment, createdAt: now, updatedAt: now };
     data.annotations.push(annotation);
     writeAnnotations(slug, data);
     // A new note is new feedback for the agent: the head is no longer ready.
@@ -416,7 +436,11 @@ export function createStore({ samplesDir, dataDir }) {
     requireHeadVersion(meta, annotation.versionId);
     data.annotations.splice(index, 1);
     writeAnnotations(slug, data);
-    return { deleted: annotation.id, versionId: annotation.versionId, elementId: annotation.elementId };
+    return {
+      deleted: annotation.id,
+      versionId: annotation.versionId,
+      ...(annotation.linkId !== undefined ? { linkId: annotation.linkId } : { elementId: annotation.elementId }),
+    };
   }
 
   // ---------- Hand-off: ready flag, agent versions, rollback, lifecycle ----------

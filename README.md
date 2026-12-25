@@ -5,23 +5,45 @@ boxes and text; it renders read-only on a canvas, and every element — a box, a
 text box, a container or a parent — is a stable thing a reviewer can point at.
 Versions are immutable snapshots registered by an agent outside this app.
 
-**Live demo:** http://192.168.1.14:3090 — seeded with two sample diagrams
-(`review-loop`, `annotation-record`); see [Demo data](#demo-data).
+**Live demo:** http://192.168.1.14:3090 — seeded with sample diagrams
+(`branching-flow`, `review-loop`, `annotation-record`); see [Demo data](#demo-data).
 
 The UI is a **Svelte 5** single-page app (runes, no SvelteKit) built with
 **Vite**, styled with plain CSS from the tokens in `src/app.css` (framed-sheet
 app style: a tinted L-frame around a white sheet); the server is Express 5 with
 no other runtime dependencies.
 
-## What exists today (steps 1–3)
+## What exists today (steps 1–4)
 
 - **Diagram list.** Every diagram with its latest version, element count, note
   count and update time; a sidebar lists diagrams on every screen.
 - **Static viewer.** The model is rendered read-only: boxes (optionally
   labelled), text boxes that wrap at their width, and nested children
-  positioned relative to their parent box. Zoom controls (in / out / Fit) fit
+  positioned relative to their parent box. Wrapping is word-aware and measured
+  the same way the browser wraps: when a row wraps to more lines than the model
+  left room for, the rows below it are pushed down (keeping their original gap)
+  and the parent box grows to hold them, so a long line never overlaps the next
+  row or spills out of its box. Zoom controls (in / out / Fit) fit
   the scene to the canvas well; below 60% the well scrolls instead of shrinking
   text into illegibility.
+- **Links and auto arrangement.** A model may carry `links` (`{ from, to,
+  label? }` between top-level boxes). Links are drawn as directed orthogonal
+  lines with an arrowhead and an optional label chip; the linked blocks are
+  **arranged automatically, left to right** in layers derived from the links
+  (stored `x`/`y` of top-level boxes are ignored while links exist). Each layer
+  is ordered to reduce edge crossings, and every long or backward link is
+  routed through a clear corridor around the blocks or a lane in a column gap,
+  so a link never runs across a block. Links never overlap each other either:
+  links leaving or entering the same side of a box get their own port on a
+  shared grid (exits and entries sit on different residue classes), every
+  vertical lane in a gap has its own x, and every corridor its own y. Children
+  keep their offsets inside their parent (pushed down where a wrapped row needs
+  the room); captions (top-level text) sit under
+  the graph; unlinked boxes get a trailing column. A link is selectable — click
+  it (or Tab to it and press Enter) to open its notes in the panel; links
+  touching the selected element highlight in the accent and a link with notes
+  carries a count badge. A model without links renders at its explicit
+  coordinates exactly as before.
 - **Element selection.** The canvas stays static — no drag, no in-browser text
   editing — but every element is selectable: click/tap any box, text box,
   container or parent (or Tab to it and press Enter). Clicking the already
@@ -30,12 +52,14 @@ no other runtime dependencies.
   notes written on that element. An element with notes carries a small count
   badge on the canvas. On wide screens the panel is a rail beside the canvas;
   below 980px it opens under the canvas in normal flow (it never covers the
-  diagram) and scrolls into view when an element is selected.
-- **Notes.** Selecting an element shows its existing annotations and an
-  **Add annotation** button; notes can be edited and deleted from the panel
-  (delete asks for confirmation). One note type, bound to one element of one
-  version. Notes on an older version are read-only — the panel shows them but
-  hides add/edit/delete and the API refuses writes with `409 version_not_head`.
+  diagram) and scrolls into view when an element or link is selected.
+- **Notes.** Selecting an element **or a link** shows its existing annotations
+  and an **Add annotation** button; notes can be edited and deleted from the
+  panel (delete asks for confirmation). One note type, bound to one element or
+  one link of one version; a link with notes carries a count badge on the line.
+  Notes on an older version are read-only — the panel shows them but hides
+  add/edit/delete and the API refuses writes with `409 version_not_head`.
+  Adding any note (element or link) clears the ready flag on the head.
 - **Versions.** A version strip on the viewer and a History sheet; an older
   version opens read-only with a banner and a link back to head.
 - **Ready for review.** On the head version a **Ready for review** button marks
@@ -65,12 +89,13 @@ no other runtime dependencies.
 - **Build stamp.** `v<version> · <commit>` shows in the sidebar foot on wide
   screens and at the end of the page on phones.
 
-The Hermes review agent (step 4) comes next; until it exists, an operator or
+The Hermes review agent (step 5) comes next; until it exists, an operator or
 `curl` plays the agent's part — the round-trip is below.
 
 ## Model v1
 
-A version snapshot is `{ "elements": [ ... ] }`.
+A version snapshot is `{ "elements": [ ... ], "links": [ ... ] }`; `links` is
+optional and defaults to `[]`.
 
 | Field | Required | Notes |
 | --- | --- | --- |
@@ -83,14 +108,35 @@ A version snapshot is `{ "elements": [ ... ] }`.
 | `tone` | no | `neutral` (default), `accent`, `muted`, `warn` |
 | `parentId` | no | Another element's id; the parent must be a `box`; no cycles; max depth 8 |
 
-Limits: 500 elements per version, coordinates within ±100000, ids unique. The
-validator rejects unknown fields so a typo in an authored version fails loudly
-instead of silently dropping an element.
+A link is `{ "from": "<box id>", "to": "<box id>", "label"?: string }`:
 
-Annotations are `{ id, versionId, elementId, comment, createdAt, updatedAt }`:
-one note type, bound to an element of an immutable version — no text ranges.
-Ids are `a1`, `a2`, … and are never reused. Writes are only accepted on the
-head version; notes on older versions are read-only.
+| Field | Required | Notes |
+| --- | --- | --- |
+| `from`, `to` | yes | Ids of two different **top-level boxes** (no `parentId`); one link per ordered pair |
+| `label` | no | Trimmed text up to 80 chars; drawn on a chip beside the link |
+
+Limits: 500 elements and 200 links per version, coordinates within ±100000, ids
+unique. The validator rejects unknown fields so a typo in an authored version
+fails loudly instead of silently dropping an element.
+
+**Auto arrangement.** When a model has at least one link, the renderer ignores
+the stored `x`/`y` of its top-level boxes and lays them out itself: layers from
+the link graph (cycles are broken by laying one edge of the loop right-to-left),
+layers ordered by barycentre sweeps plus adjacent swaps to minimise crossings,
+then orthogonal routing — short links bend inside the gap between their
+columns, long or backward links go around the block band through their own
+corridor lane, and parallel lanes in a gap are kept apart. The result is
+deterministic and never runs a link across a non-endpoint block. Widths and
+heights still come from the model; a link that fails validation is rejected at
+write time, not ignored.
+
+Annotations are `{ id, versionId, elementId | linkId, comment, createdAt,
+updatedAt }`: one note type, bound to exactly one element **or** one link of an
+immutable version — no text ranges. `linkId` is `"<from>-><to>"` for a link in
+that version's model (e.g. `"draft->review"`). Ids are `a1`, `a2`, … shared by
+both kinds and never reused. Writes are only accepted on the head version;
+notes on older versions are read-only. Counts (`annotationCount`) include both
+kinds.
 
 A version is `{ id, createdAt, note, elementCount, annotationCount, baseId,
 isHead }` — `baseId` is the version an agent revision was generated from
@@ -107,7 +153,7 @@ fromNote, to, reason, by }`, stored oldest first.
 - `GET /api/diagrams/:slug/content?version=vN|head` → `{ slug, title, version, model, ready, readyAt }` (ready only on the head) | `404 diagram_not_found` / `version_not_found`
 - `GET /api/diagrams/:slug/versions` → `{ slug, title, versions }` (newest first)
 - `GET /api/diagrams/:slug/annotations?version=vN|head` → `{ slug, version, isHead, annotations: [...] }` (oldest first)
-- `POST /api/diagrams/:slug/annotations` `{ elementId, comment, versionId? }` → `201 { annotation }` (clears the ready flag on the head) | `400 invalid_element` / `invalid_comment` / `invalid_request` | `409 version_not_head`
+- `POST /api/diagrams/:slug/annotations` `{ elementId | linkId, comment, versionId? }` → `201 { annotation }` (exactly one of `elementId`/`linkId`; clears the ready flag on the head) | `400 invalid_element` / `invalid_link` / `invalid_comment` / `invalid_request` | `409 version_not_head`
 - `PATCH /api/diagrams/:slug/annotations/:id` `{ comment }` → `{ annotation }` | `404 annotation_not_found` | `409 version_not_head`
 - `DELETE /api/diagrams/:slug/annotations/:id` → `{ deleted, versionId, elementId }` | `404 annotation_not_found` | `409 version_not_head`
 - `GET /api/diagrams/:slug/ready` → `{ slug, ready, readyAt, headVersionId, annotationCount }` with `Cache-Control: no-store` and an `ETag`; a matching `If-None-Match` answers `304`. This is the poll an agent makes.
@@ -170,16 +216,16 @@ server/model.js       validateModel(): strict model validation + canonical form
 server/store.js       per-slug file store: meta.json, versions/vN.json, annotations.json, events.json
 server/api.js         /api routes + error mapping
 server/index.js       createApp(), static cache headers, SPA fallback
-samples/              demo models seeded into an empty store (review-loop, annotation-record)
+samples/              demo models seeded into an empty store (branching-flow, review-loop, annotation-record)
 src/App.svelte        shell (sidebar, topbar, sheet), routing loader, <dialog> sheets, toast
 src/lib/DiagramList.svelte, DiagramView.svelte, DiagramScene.svelte,
 src/lib/SelectionPanel.svelte, AddDiagramSheet.svelte, HistorySheet.svelte,
 src/lib/RollbackSheet.svelte
-src/lib/layout.js     pure layout math (absolute positions from parent offsets, bounds)
+src/lib/layout.js     pure layout math: parent offsets, bounds, layered auto arrangement + link routing
 src/lib/api.js, router.js, state.svelte.js, format.js, icons.js
 public/fonts/         self-hosted IBM Plex Sans / Mono woff2
-test/                 model, store, api, static (cache headers), layout,
-                      annotations, handoff (+ their .api counterparts)
+test/                 model, store, api, static (cache headers), layout, arrange
+                      (auto layout + routing), annotations, handoff (+ .api tests)
 docker/               nginx config (plain reverse proxy for now)
 ```
 
@@ -202,13 +248,18 @@ existing diagram.
 ## Demo data
 
 `docker compose -p diagram-review-demo up -d --build` (with `COMMIT_SHA=<sha>`
-and `DATA_VOLUME=<demo>/data`) serves the two committed samples on
+and `DATA_VOLUME=<demo>/data`) serves the committed samples on
 http://192.168.1.14:3090:
 
-- **Review loop** (`samples/review-loop.json`) — seven elements, one nested
-  group and a text note.
-- **Annotation record** (`samples/annotation-record.json`) — nested boxes
-  showing the annotation shape and that any element can be annotated.
+- **Branching flow** (`samples/branching-flow.json`) — six boxes and seven
+  links: a branch, a join, a 2-cycle, a long fast-track link and labels; all
+  stored at `x: 0, y: 0` so the auto arrangement is what you see.
+- **Review loop** (`samples/review-loop.json`) — six elements and four links:
+  a nested text inside the Review box, a loop back from Agent version v2, and
+  a caption under the graph.
+- **Annotation record** (`samples/annotation-record.json`) — nested boxes,
+  hand-placed (no links) showing the annotation shape and that any element can
+  be annotated.
 
 Add or replace samples in `samples/`; the seeded state lives in
 `~/personal/diagram-review-demo/data`.
@@ -220,10 +271,13 @@ Add or replace samples in `samples/`; the seeded state lives in
    parent) to see its notes and add one; ancestor breadcrumb; edit/delete;
    older versions read-only (done)
 3. **Hand-off** — Ready flag, agent-registered versions (`baseId` → 409),
-   rollback with a reason, rejection record (this step)
-4. **Hermes review agent** — monitor script + cron job that reads ready
+   rollback with a reason, rejection record (done)
+4. **Links and auto arrangement** — directed links between top-level boxes,
+   layered left-to-right layout, crossing reduction, orthogonal routing around
+   blocks (this step)
+5. **Hermes review agent** — monitor script + cron job that reads ready
    diagrams and annotations, revises the model keeping element ids, registers
    the next version.
-5. **Polish** — nginx gzip + micro-cache, optional tone styling, QA.
+6. **Polish** — nginx gzip + micro-cache, optional tone styling, QA.
 
 Stop the demo with `docker compose -p diagram-review-demo down`.

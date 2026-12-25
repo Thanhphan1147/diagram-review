@@ -9,7 +9,9 @@ const MODEL = {
   elements: [
     { id: 'p', kind: 'box', x: 0, y: 0, width: 300, height: 160, text: 'Parent' },
     { id: 'c', kind: 'text', parentId: 'p', x: 10, y: 40, width: 240, text: 'Child text' },
+    { id: 'q', kind: 'box', x: 400, y: 0, width: 200, height: 90, text: 'Next' },
   ],
+  links: [{ from: 'p', to: 'q', label: 'hand-off' }],
 };
 
 function makeStore() {
@@ -131,6 +133,63 @@ test('delete removes a note; annotation ids are never reused afterwards', () => 
   const reopened = createStore({ samplesDir: path.join(dataDir, '..', 'samples'), dataDir });
   reopened.init();
   assert.equal(reopened.createAnnotation('demo', { elementId: 'p', comment: 'four' }).annotation.id, 'a4');
+});
+
+test('a note can target a link: create, list, update, delete', () => {
+  const { store } = makeStore();
+  const { annotation } = store.createAnnotation('demo', { linkId: 'p->q', comment: '  Explain this hand-off  ' });
+  assert.deepEqual(Object.keys(annotation), ['id', 'versionId', 'linkId', 'comment', 'createdAt', 'updatedAt']);
+  assert.equal(annotation.id, 'a1');
+  assert.equal(annotation.versionId, 'v1');
+  assert.equal(annotation.linkId, 'p->q');
+  assert.equal(annotation.elementId, undefined);
+  assert.equal(annotation.comment, 'Explain this hand-off');
+
+  // Element and link notes share one id sequence and one count.
+  const el = store.createAnnotation('demo', { elementId: 'p', comment: 'element note' }).annotation;
+  assert.equal(el.id, 'a2');
+  assert.equal(store.listDiagrams().find((d) => d.slug === 'demo').annotationCount, 2);
+  assert.equal(store.getDiagram('demo').diagram.versions[0].annotationCount, 2);
+  assert.equal(store.getReady('demo').annotationCount, 2);
+  const list = store.getAnnotations('demo').annotations;
+  assert.deepEqual(
+    list.map((a) => [a.id, a.elementId ?? null, a.linkId ?? null]),
+    [['a1', null, 'p->q'], ['a2', 'p', null]],
+  );
+
+  const { annotation: updated } = store.updateAnnotation('demo', annotation.id, { comment: '  Clearer  ' });
+  assert.equal(updated.linkId, 'p->q');
+  assert.equal(updated.elementId, undefined);
+  assert.equal(updated.id, 'a1');
+  assert.equal(updated.comment, 'Clearer');
+  assert.deepEqual(store.deleteAnnotation('demo', annotation.id), { deleted: 'a1', versionId: 'v1', linkId: 'p->q' });
+  assert.deepEqual(store.getAnnotations('demo').annotations.map((a) => a.id), ['a2']);
+});
+
+test('link notes are validated: unknown/reversed link, both targets, neither target, blank comment, older version', () => {
+  const { store, dataDir } = makeStore();
+  assert.throws(() => store.createAnnotation('demo', { linkId: 'p->nope', comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_link');
+  assert.throws(() => store.createAnnotation('demo', { linkId: 'q->p', comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_link');
+  assert.throws(() => store.createAnnotation('demo', { linkId: '', comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_link');
+  assert.throws(() => store.createAnnotation('demo', { linkId: 7, comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_link');
+  assert.throws(() => store.createAnnotation('demo', { linkId: 'p->q', elementId: 'p', comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_request');
+  assert.throws(() => store.createAnnotation('demo', { comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_element');
+  assert.throws(() => store.createAnnotation('demo', { linkId: 'p->q', comment: '   ' }), (e) => e.status === 400 && e.code === 'invalid_comment');
+
+  const linkNote = store.createAnnotation('demo', { linkId: 'p->q', comment: 'v1 link note' }).annotation;
+  // A new link note is new feedback too: it clears the ready flag.
+  store.markReady('demo');
+  store.createAnnotation('demo', { linkId: 'p->q', comment: 'second link note' });
+  assert.equal(store.getReady('demo').ready, false);
+
+  const s2 = addV2(store, dataDir, 'demo');
+  assert.throws(() => s2.createAnnotation('demo', { linkId: 'p->q', comment: 'x', versionId: 'v1' }), (e) => e.status === 409 && e.code === 'version_not_head');
+  assert.throws(() => s2.updateAnnotation('demo', linkNote.id, { comment: 'edit' }), (e) => e.status === 409 && e.code === 'version_not_head');
+  assert.throws(() => s2.deleteAnnotation('demo', linkNote.id), (e) => e.status === 409 && e.code === 'version_not_head');
+  // A version without links cannot take a link note.
+  const created = s2.createDiagram({ title: 'Unlinked', slug: 'unlinked', model: { elements: [{ id: 'a', kind: 'box', x: 0, y: 0, width: 80, height: 40 }] } });
+  assert.equal(created.diagram.head, 'v1');
+  assert.throws(() => s2.createAnnotation('unlinked', { linkId: 'a->a', comment: 'x' }), (e) => e.status === 400 && e.code === 'invalid_link');
 });
 
 test('notes on an older version are read-only: create, update and delete all 409', () => {

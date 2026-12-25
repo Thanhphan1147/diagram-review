@@ -8,8 +8,10 @@ import { createApp } from '../server/index.js';
 const MODEL = {
   elements: [
     { id: 'start', kind: 'box', x: 0, y: 0, width: 160, height: 80, text: 'Start' },
+    { id: 'end', kind: 'box', x: 300, y: 0, width: 160, height: 80, text: 'End' },
     { id: 'note', kind: 'text', x: 0, y: 100, width: 260, text: 'A note under the box' },
   ],
+  links: [{ from: 'start', to: 'end', label: 'hands off' }],
 };
 
 function makeServer() {
@@ -75,6 +77,53 @@ test('annotation lifecycle over HTTP: create, list, patch, delete', async () => 
 
     body = await (await fetch(`${s.base}/api/diagrams/seed/annotations`)).json();
     assert.deepEqual(body.annotations.map((a) => [a.id, a.comment]), [['a1', 'Even shorter']]);
+  } finally {
+    await s.close();
+  }
+});
+
+test('link notes over HTTP: linkId accepted, listed with the element notes, validated, patched, deleted', async () => {
+  const s = await makeServer();
+  try {
+    let res = await send(s.base, 'POST', '/api/diagrams/seed/annotations', { linkId: 'start->end', comment: 'Explain this hand-off' });
+    assert.equal(res.status, 201);
+    assert.equal(res.headers.get('location'), '/api/diagrams/seed/annotations/a1');
+    const linkNote = (await res.json()).annotation;
+    assert.equal(linkNote.id, 'a1');
+    assert.equal(linkNote.linkId, 'start->end');
+    assert.equal(linkNote.elementId, undefined);
+    assert.equal(linkNote.versionId, 'v1');
+
+    res = await send(s.base, 'POST', '/api/diagrams/seed/annotations', { linkId: 'start->ghost', comment: 'x' });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error.code, 'invalid_link');
+    res = await send(s.base, 'POST', '/api/diagrams/seed/annotations', { linkId: 'start->end', elementId: 'start', comment: 'x' });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error.code, 'invalid_request');
+    res = await send(s.base, 'POST', '/api/diagrams/seed/annotations', { comment: 'x' });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error.code, 'invalid_element');
+
+    res = await send(s.base, 'POST', '/api/diagrams/seed/annotations', { elementId: 'start', comment: 'element note' });
+    assert.equal(res.status, 201);
+    const list = await (await fetch(`${s.base}/api/diagrams/seed/annotations`)).json();
+    assert.deepEqual(
+      list.annotations.map((a) => [a.id, a.elementId ?? null, a.linkId ?? null]),
+      [['a1', null, 'start->end'], ['a2', 'start', null]],
+    );
+    const meta = await (await fetch(`${s.base}/api/diagrams/seed`)).json();
+    assert.equal(meta.diagram.annotationCount, 2);
+    assert.equal((await (await fetch(`${s.base}/api/diagrams/seed/ready`)).json()).annotationCount, 2);
+
+    res = await send(s.base, 'PATCH', '/api/diagrams/seed/annotations/a1', { comment: 'A clearer link note' });
+    assert.equal(res.status, 200);
+    const patched = (await res.json()).annotation;
+    assert.equal(patched.linkId, 'start->end');
+    assert.equal(patched.comment, 'A clearer link note');
+
+    res = await send(s.base, 'DELETE', '/api/diagrams/seed/annotations/a1');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { deleted: 'a1', versionId: 'v1', linkId: 'start->end' });
   } finally {
     await s.close();
   }

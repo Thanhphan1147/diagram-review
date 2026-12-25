@@ -18,6 +18,8 @@ export const LIMITS = {
   maxWidth: 100000,
   maxDepth: 8,
   maxIdLength: 64,
+  maxLinks: 200,
+  maxLinkLabel: 80,
 };
 
 export const KINDS = ['box', 'text'];
@@ -25,6 +27,7 @@ export const TONES = ['neutral', 'accent', 'muted', 'warn'];
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ALLOWED_KEYS = new Set(['id', 'kind', 'parentId', 'x', 'y', 'width', 'height', 'text', 'tone']);
+const LINK_KEYS = new Set(['from', 'to', 'label']);
 
 export class ModelError extends Error {
   constructor(message) {
@@ -53,7 +56,7 @@ function checkNumber(value, where, { min = -LIMITS.maxCoord, max = LIMITS.maxCoo
  */
 export function validateModel(input) {
   if (!isPlainObject(input)) throw new ModelError('model must be an object with an "elements" array');
-  const unknownTop = Object.keys(input).filter((k) => k !== 'elements');
+  const unknownTop = Object.keys(input).filter((k) => k !== 'elements' && k !== 'links');
   if (unknownTop.length) throw new ModelError(`model has unknown field "${unknownTop[0]}"`);
   const { elements } = input;
   if (!Array.isArray(elements)) throw new ModelError('model.elements must be an array');
@@ -162,7 +165,48 @@ export function validateModel(input) {
   };
   for (const el of out) depthOf(el.id, new Set());
 
-  return { elements: out };
+  // Pass 3: links between top-level boxes. Optional; drives the auto arrangement.
+  const links = [];
+  if (input.links !== undefined) {
+    if (!Array.isArray(input.links)) throw new ModelError('model.links must be an array of { from, to, label? } objects');
+    if (input.links.length > LIMITS.maxLinks) {
+      throw new ModelError(`model.links has ${input.links.length} links; the limit is ${LIMITS.maxLinks}`);
+    }
+    const elById = new Map(out.map((el) => [el.id, el]));
+    const seen = new Map();
+    input.links.forEach((link, i) => {
+      const where = `links[${i}]`;
+      if (!isPlainObject(link)) throw new ModelError(`${where} must be an object`);
+      for (const key of Object.keys(link)) {
+        if (!LINK_KEYS.has(key)) throw new ModelError(`${where} has unknown field "${key}"`);
+      }
+      for (const end of ['from', 'to']) {
+        const v = link[end];
+        if (typeof v !== 'string' || v.length === 0) throw new ModelError(`${where}.${end} must be an element id`);
+        const el = elById.get(v);
+        if (!el) throw new ModelError(`${where}.${end} "${v}" does not match any element`);
+        if (el.kind !== 'box' || el.parentId) {
+          throw new ModelError(`${where}.${end} "${v}" must be a top-level box — links connect top-level boxes`);
+        }
+      }
+      if (link.from === link.to) throw new ModelError(`${where} cannot link "${link.from}" to itself`);
+      const key = `${link.from}\u0000${link.to}`;
+      if (seen.has(key)) throw new ModelError(`${where} repeats the link "${link.from}" -> "${link.to}" (already links[${seen.get(key)}])`);
+      let label;
+      if (link.label !== undefined) {
+        if (typeof link.label !== 'string') throw new ModelError(`${where}.label must be a string`);
+        const trimmed = link.label.trim();
+        if (trimmed.length > LIMITS.maxLinkLabel) throw new ModelError(`${where}.label is longer than ${LIMITS.maxLinkLabel} characters`);
+        if (trimmed) label = trimmed;
+      }
+      const record = { from: link.from, to: link.to };
+      if (label !== undefined) record.label = label;
+      links.push(record);
+      seen.set(key, i);
+    });
+  }
+
+  return { elements: out, links };
 }
 
 /** Ids referenced as parents, mapped to the number of direct children. */
