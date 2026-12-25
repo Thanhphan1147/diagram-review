@@ -70,11 +70,53 @@
   // server; refresh them quietly after a note changes.
   async function refreshCounts() {
     try {
-      const [listRes, metaRes] = await Promise.all([api.diagrams(), api.diagram(app.diagram.slug)]);
+      const [listRes, metaRes, tagsRes] = await Promise.all([
+        api.diagrams(),
+        api.diagram(app.diagram.slug),
+        api.tags().catch(() => ({ tags: [] })),
+      ]);
       app.diagrams.items = listRes.diagrams;
       app.diagram.meta = metaRes.diagram;
+      app.allTags = tagsRes.tags ?? [];
     } catch {
       /* best effort: the note itself is already saved */
+    }
+  }
+
+  // Tags are diagram metadata: add/remove from here, even while viewing an
+  // older version (they are not versioned).
+  let tagInput = $state('');
+  let tagBusy = $state(false);
+
+  async function addTag() {
+    const tag = tagInput.trim();
+    if (!tag || tagBusy) return;
+    tagBusy = true;
+    try {
+      const { diagram } = await api.addTag(app.diagram.slug, tag);
+      app.diagram.meta = diagram;
+      tagInput = '';
+      await refreshCounts();
+      toast('Tag added');
+    } catch (err) {
+      toast(err.message || 'Could not add tag');
+    } finally {
+      tagBusy = false;
+    }
+  }
+
+  async function removeTag(tag) {
+    if (tagBusy) return;
+    tagBusy = true;
+    try {
+      const { diagram } = await api.removeTag(app.diagram.slug, tag);
+      app.diagram.meta = diagram;
+      await refreshCounts();
+      toast('Tag removed');
+    } catch (err) {
+      toast(err.message || 'Could not remove tag');
+    } finally {
+      tagBusy = false;
     }
   }
 
@@ -138,6 +180,24 @@
       <button class="btn-outline history-btn" onclick={onhistory}>
         {@html ICON_HISTORY}<span>History</span>
       </button>
+    </div>
+
+    <div class="tag-row" role="group" aria-label="Tags">
+      <span class="tag-row-label">Tags</span>
+      <div class="tag-list">
+        {#each meta.tags ?? [] as tag (tag)}
+          <span class="tag-pill">
+            {tag}
+            <button class="tag-remove" type="button" aria-label="Remove tag {tag}" disabled={tagBusy} onclick={() => removeTag(tag)}>×</button>
+          </span>
+        {:else}
+          <span class="tag-none">None yet</span>
+        {/each}
+      </div>
+      <form class="tag-form" onsubmit={(e) => { e.preventDefault(); addTag(); }}>
+        <input class="tag-input" bind:value={tagInput} placeholder="Add a tag" aria-label="Add a tag" maxlength="32" autocomplete="off" />
+        <button class="btn-outline tag-add" type="submit" disabled={tagBusy || !tagInput.trim()}>Add</button>
+      </form>
     </div>
 
     <div class="vstrip" role="navigation" aria-label="Versions">

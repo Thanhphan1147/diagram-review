@@ -51,7 +51,12 @@ async function sendJson(method, url, body) {
 const seg = (s) => encodeURIComponent(s);
 
 export const api = {
-  diagrams: () => getJson('/api/diagrams'),
+  diagrams: (tags = []) =>
+    getJson(`/api/diagrams${tags.length ? `?${tags.map((t) => `tag=${seg(t)}`).join('&')}` : ''}`),
+  tags: () => getJson('/api/tags'),
+  setTags: (slug, tags) => sendJson('PUT', `/api/diagrams/${seg(slug)}/tags`, { tags }),
+  addTag: (slug, tag) => sendJson('POST', `/api/diagrams/${seg(slug)}/tags`, { tag }),
+  removeTag: (slug, tag) => sendJson('DELETE', `/api/diagrams/${seg(slug)}/tags/${seg(tag)}`),
   diagram: (slug) => getJson(`/api/diagrams/${seg(slug)}`),
   content: (slug, version) =>
     getJson(`/api/diagrams/${seg(slug)}/content${version ? `?version=${seg(version)}` : ''}`),

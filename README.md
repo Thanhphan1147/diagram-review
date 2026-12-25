@@ -13,7 +13,7 @@ The UI is a **Svelte 5** single-page app (runes, no SvelteKit) built with
 app style: a tinted L-frame around a white sheet); the server is Express 5 with
 no other runtime dependencies.
 
-## What exists today (steps 1–4)
+## What exists today (steps 1–5)
 
 - **Diagram list.** Every diagram with its latest version, element count, note
   count and update time; a sidebar lists diagrams on every screen.
@@ -84,12 +84,21 @@ no other runtime dependencies.
 - **Delete flows.** History can delete a non-head version (with its notes; the
   head is refused with `422 cannot_delete_head`) and delete the whole diagram
   behind an inline confirmation.
+- **Tags.** Diagrams carry free-form lowercase tags (1–32 chars of letters,
+  digits, `.`, `_`, `-`; at most 12 per diagram) stored as mutable metadata on
+  `meta.json` — tags are not versioned. The viewer has a tag row (add a tag,
+  remove a tag with ×); the list shows each diagram's tags as chips and a tag
+  filter above the list (pick one tag or several — every selected tag must be
+  on the diagram; the chosen tags also live in the URL, e.g. `/?tag=flow`).
+  Agents do the same over the API: `GET /api/diagrams?tag=flow&tag=agent`,
+  `POST/PUT/DELETE /api/diagrams/:slug/tags`, `GET /api/tags` for the tag index
+  with counts, and `POST /api/diagrams` accepts `tags` on creation.
 - **Add diagram.** Paste or pick a JSON model file from the dialog; the first
   version is created from it.
 - **Build stamp.** `v<version> · <commit>` shows in the sidebar foot on wide
   screens and at the end of the page on phones.
 
-The Hermes review agent (step 5) comes next; until it exists, an operator or
+The Hermes review agent (step 6) comes next; until it exists, an operator or
 `curl` plays the agent's part — the round-trip is below.
 
 ## Model v1
@@ -147,9 +156,13 @@ fromNote, to, reason, by }`, stored oldest first.
 ## API
 
 - `GET /api/health` → `{ ok, diagrams }`
-- `GET /api/diagrams` → `{ diagrams: [{ slug, title, head, ready, versionCount, elementCount, annotationCount, updatedAt }] }`
-- `POST /api/diagrams` `{ title, model: { elements }, slug?, note? }` → `201 { diagram }` | `400 invalid_model` / `invalid_title` / `invalid_slug` | `409 slug_taken`
-- `GET /api/diagrams/:slug` → `{ diagram }` with its versions
+- `GET /api/diagrams?tag=flow&tag=agent` → `{ diagrams: [{ slug, title, head, ready, versionCount, elementCount, annotationCount, updatedAt, tags }] }`; `tag` is optional and repeatable — every given tag must be on the diagram (AND), unknown tags simply match nothing; an invalid tag is `400 invalid_tag`
+- `POST /api/diagrams` `{ title, model: { elements }, slug?, note?, tags? }` → `201 { diagram }` | `400 invalid_model` / `invalid_title` / `invalid_slug` / `invalid_tags` / `invalid_tag` / `too_many_tags` | `409 slug_taken`
+- `GET /api/diagrams/:slug` → `{ diagram }` with its versions and `tags`
+- `GET /api/tags` → `{ tags: [{ tag, count }] }` — every tag in use with the number of diagrams carrying it, most used first
+- `PUT /api/diagrams/:slug/tags` `{ tags: [...] }` → `{ diagram }` (replaces the whole set, normalized and deduped) | `400 invalid_tags` / `invalid_tag` / `too_many_tags` / `invalid_request` | `404 diagram_not_found`
+- `POST /api/diagrams/:slug/tags` `{ tag }` → `201 { diagram }` when added, `200 { diagram }` when the diagram already had it (idempotent) | `400 invalid_tag` / `too_many_tags` / `invalid_request`
+- `DELETE /api/diagrams/:slug/tags/:tag` → `{ diagram }` | `404 tag_not_found` | `400 invalid_tag`
 - `GET /api/diagrams/:slug/content?version=vN|head` → `{ slug, title, version, model, ready, readyAt }` (ready only on the head) | `404 diagram_not_found` / `version_not_found`
 - `GET /api/diagrams/:slug/versions` → `{ slug, title, versions }` (newest first)
 - `GET /api/diagrams/:slug/annotations?version=vN|head` → `{ slug, version, isHead, annotations: [...] }` (oldest first)
@@ -261,6 +274,10 @@ http://192.168.1.14:3090:
   hand-placed (no links) showing the annotation shape and that any element can
   be annotated.
 
+The samples are seeded with tags: `example` on all three, `flow` on Branching
+flow and Review loop, `notes` on Annotation record — so the list filter and
+`GET /api/diagrams?tag=flow` have something to show on a fresh store.
+
 Add or replace samples in `samples/`; the seeded state lives in
 `~/personal/diagram-review-demo/data`.
 
@@ -274,10 +291,12 @@ Add or replace samples in `samples/`; the seeded state lives in
    rollback with a reason, rejection record (done)
 4. **Links and auto arrangement** — directed links between top-level boxes,
    layered left-to-right layout, crossing reduction, orthogonal routing around
-   blocks (this step)
-5. **Hermes review agent** — monitor script + cron job that reads ready
+   blocks (done)
+5. **Tags** — tags on a diagram (API + viewer editor), `?tag=` filtering on the
+   diagram list, tag index with counts (done)
+6. **Hermes review agent** — monitor script + cron job that reads ready
    diagrams and annotations, revises the model keeping element ids, registers
    the next version.
-6. **Polish** — nginx gzip + micro-cache, optional tone styling, QA.
+7. **Polish** — nginx gzip + micro-cache, optional tone styling, QA.
 
 Stop the demo with `docker compose -p diagram-review-demo down`.

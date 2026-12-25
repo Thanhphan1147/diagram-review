@@ -22,6 +22,11 @@ const READY_KEYS = new Set(['versionId']);
 const AGENT_VERSION_KEYS = new Set(['baseId', 'model', 'note']);
 const ROLLBACK_KEYS = new Set(['versionId', 'toVersionId', 'reason']);
 const EVENT_ID = /^e([1-9][0-9]*)$/;
+const MAX_TAG_LEN = 32;
+const MAX_TAGS = 12;
+const TAG_RE = /^[a-z0-9][a-z0-9._-]*$/;
+const TAG_SET_KEYS = new Set(['tags']);
+const TAG_ADD_KEYS = new Set(['tag']);
 
 // Timestamps that order versions: strictly increasing inside one process, so
 // two writes in the same millisecond never reorder.
@@ -52,6 +57,28 @@ export function slugify(text) {
     .slice(0, 48)
     .replace(/-+$/g, '');
   return s || 'diagram';
+}
+
+// Tags are lowercase metadata labels on a diagram: 1–32 characters of letters,
+// digits, ".", "_" or "-", at most 12 per diagram.
+function normalizeTag(value) {
+  if (typeof value !== 'string') throw new HttpError(400, 'invalid_tag', 'tag must be a string');
+  const tag = value.trim().toLowerCase();
+  if (!tag || tag.length > MAX_TAG_LEN || !TAG_RE.test(tag)) {
+    throw new HttpError(400, 'invalid_tag', `tag must be 1–${MAX_TAG_LEN} characters of lowercase letters, digits, ".", "_" or "-" (got "${String(value).slice(0, 40)}")`);
+  }
+  return tag;
+}
+
+function normalizeTagList(value, field = 'tags') {
+  if (!Array.isArray(value)) throw new HttpError(400, 'invalid_tags', `${field} must be an array of strings`);
+  const out = [];
+  for (const raw of value) {
+    const tag = normalizeTag(raw);
+    if (!out.includes(tag)) out.push(tag);
+  }
+  if (out.length > MAX_TAGS) throw new HttpError(400, 'too_many_tags', `A diagram can carry at most ${MAX_TAGS} tags`);
+  return out;
 }
 
 export function createStore({ samplesDir, dataDir }) {
@@ -129,6 +156,7 @@ export function createStore({ samplesDir, dataDir }) {
       versionCount: meta.versions.length,
       elementCount: headVersion?.elementCount ?? 0,
       annotationCount: counts.get(meta.head) ?? 0,
+      tags: Array.isArray(meta.tags) ? [...meta.tags] : [],
       versions: meta.versions.map((v) => versionView(v, v.id === meta.head, counts)),
     };
   }
@@ -141,7 +169,7 @@ export function createStore({ samplesDir, dataDir }) {
     }
   }
 
-  function writeNewDiagram({ slug, title, model, note }) {
+  function writeNewDiagram({ slug, title, model, note, tags = [] }) {
     const created = stamp();
     const meta = {
       slug,
@@ -152,6 +180,7 @@ export function createStore({ samplesDir, dataDir }) {
       nextVersion: 2,
       readyAt: null,
       nextEvent: 1,
+      tags,
       versions: [{ id: 'v1', createdAt: created, note, elementCount: model.elements.length, baseId: null }],
     };
     writeJson(versionPath(slug, 'v1'), model);
@@ -181,6 +210,7 @@ export function createStore({ samplesDir, dataDir }) {
       try {
         const meta = readJson(file);
         if (!meta?.slug || !Array.isArray(meta.versions) || !meta.head) throw new Error('missing slug/versions/head');
+        if (!Array.isArray(meta.tags)) meta.tags = []; // stores created before tags existed
         metas.set(meta.slug, meta);
       } catch (err) {
         warnings.push(`ignoring unreadable store entry "${entry.name}": ${err.message}`);
@@ -211,13 +241,39 @@ export function createStore({ samplesDir, dataDir }) {
         warnings.push(`sample ${file} has an invalid model: ${err.message}`);
         continue;
       }
-      writeNewDiagram({ slug, title, model, note: 'Initial version' });
+      let tags = [];
+      if (sample.tags !== undefined) {
+        try {
+          tags = normalizeTagList(sample.tags, 'sample tags');
+        } catch (err) {
+          warnings.push(`sample ${file} has invalid tags: ${err.message}`);
+        }
+      }
+      writeNewDiagram({ slug, title, model, note: 'Initial version', tags });
     }
     return warnings;
   }
 
-  function listDiagrams() {
+  // Tag filter for the list: every given tag must be on the diagram (AND).
+  function normalizeFilterTags(tags) {
+    if (tags === undefined || tags === null) return [];
+    const raw = Array.isArray(tags) ? tags : [tags];
+    const out = [];
+    for (const t of raw) {
+      const tag = normalizeTag(t);
+      if (!out.includes(tag)) out.push(tag);
+    }
+    return out;
+  }
+
+  function listDiagrams({ tags } = {}) {
+    const want = normalizeFilterTags(tags);
     return [...metas.values()]
+      .filter((meta) => {
+        if (!want.length) return true;
+        const have = Array.isArray(meta.tags) ? meta.tags : [];
+        return want.every((t) => have.includes(t));
+      })
       .map((meta) => {
         const view = publicDiagram(meta);
         return {
@@ -229,9 +285,23 @@ export function createStore({ samplesDir, dataDir }) {
           elementCount: view.elementCount,
           annotationCount: view.annotationCount,
           updatedAt: view.updatedAt,
+          tags: view.tags,
         };
       })
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.title.localeCompare(b.title)));
+  }
+
+  // Every tag in use with the number of diagrams carrying it, most used first.
+  function listTags() {
+    const counts = new Map();
+    for (const meta of metas.values()) {
+      for (const tag of Array.isArray(meta.tags) ? meta.tags : []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }
 
   function createDiagram(body) {
@@ -253,6 +323,7 @@ export function createStore({ samplesDir, dataDir }) {
       note = body.note;
     }
     const model = parseModelOrThrow(body.model);
+    const tags = body.tags === undefined ? [] : normalizeTagList(body.tags);
 
     let slug;
     if (body.slug !== undefined) {
@@ -265,7 +336,7 @@ export function createStore({ samplesDir, dataDir }) {
       slug = uniqueSlug(slugify(title));
     }
 
-    const meta = writeNewDiagram({ slug, title, model, note });
+    const meta = writeNewDiagram({ slug, title, model, note, tags });
     return { diagram: publicDiagram(meta) };
   }
 
@@ -653,6 +724,49 @@ export function createStore({ samplesDir, dataDir }) {
     return { slug: meta.slug, rejections: rejected };
   }
 
+  // ---------- Tags ----------
+  // Mutable diagram metadata (not versioned). PUT replaces the whole set, POST
+  // adds one tag idempotently, DELETE removes one.
+
+  function setTags(slug, body) {
+    const meta = requireMeta(slug);
+    requireObject(body);
+    rejectUnknown(body, TAG_SET_KEYS);
+    if (body.tags === undefined) throw new HttpError(400, 'invalid_tags', 'tags must be an array of strings');
+    meta.tags = normalizeTagList(body.tags);
+    writeJson(metaPath(slug), meta);
+    return { diagram: publicDiagram(meta) };
+  }
+
+  function addTag(slug, body) {
+    const meta = requireMeta(slug);
+    requireObject(body);
+    rejectUnknown(body, TAG_ADD_KEYS);
+    const tag = normalizeTag(body.tag);
+    const tags = Array.isArray(meta.tags) ? meta.tags : [];
+    const added = !tags.includes(tag);
+    if (added) {
+      if (tags.length >= MAX_TAGS) {
+        throw new HttpError(400, 'too_many_tags', `A diagram can carry at most ${MAX_TAGS} tags`);
+      }
+      meta.tags = [...tags, tag];
+      writeJson(metaPath(slug), meta);
+    }
+    return { diagram: publicDiagram(meta), added };
+  }
+
+  function removeTag(slug, rawTag) {
+    const meta = requireMeta(slug);
+    const tag = normalizeTag(rawTag);
+    const tags = Array.isArray(meta.tags) ? meta.tags : [];
+    if (!tags.includes(tag)) {
+      throw new HttpError(404, 'tag_not_found', `Diagram "${slug}" has no tag "${tag}"`);
+    }
+    meta.tags = tags.filter((t) => t !== tag);
+    writeJson(metaPath(slug), meta);
+    return { diagram: publicDiagram(meta) };
+  }
+
   function deleteDiagram(slug) {
     requireMeta(slug);
     metas.delete(slug);
@@ -682,6 +796,10 @@ export function createStore({ samplesDir, dataDir }) {
   return {
     init,
     listDiagrams,
+    listTags,
+    setTags,
+    addTag,
+    removeTag,
     createDiagram,
     getDiagram,
     getVersions,

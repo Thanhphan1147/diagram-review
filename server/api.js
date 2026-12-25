@@ -18,8 +18,14 @@ export function createApiRouter(store) {
     res.json({ ok: true, diagrams: store.listDiagrams().length });
   });
 
+  // Optional tag filter: ?tag=flow or ?tag=flow&tag=agent (every tag must match).
   r.get('/diagrams', wrap((req, res) => {
-    res.json({ diagrams: store.listDiagrams() });
+    res.json({ diagrams: store.listDiagrams({ tags: req.query.tag }) });
+  }));
+
+  // Every tag in use, with how many diagrams carry it.
+  r.get('/tags', wrap((req, res) => {
+    res.json({ tags: store.listTags() });
   }));
 
   // Adding a diagram from the UI (or an agent): the JSON body carries the model.
@@ -79,6 +85,20 @@ export function createApiRouter(store) {
 
   r.delete('/diagrams/:slug/ready', wrap((req, res) => {
     res.json(store.unmarkReady(req.params.slug));
+  }));
+
+  // Tags: mutable metadata on a diagram (not versioned).
+  r.put('/diagrams/:slug/tags', wrap((req, res) => {
+    res.json(store.setTags(req.params.slug, req.body ?? {}));
+  }));
+
+  r.post('/diagrams/:slug/tags', wrap((req, res) => {
+    const { diagram, added } = store.addTag(req.params.slug, req.body ?? {});
+    res.status(added ? 201 : 200).json({ diagram });
+  }));
+
+  r.delete('/diagrams/:slug/tags/:tag', wrap((req, res) => {
+    res.json(store.removeTag(req.params.slug, req.params.tag));
   }));
 
   // Agent versions: 201 { version, diagram } + Location of the new content.

@@ -1,6 +1,7 @@
 {
   "slug": "review-loop",
   "title": "Review loop",
+  "tags": ["example", "flow"],
   "model": {
     "elements": [
       {

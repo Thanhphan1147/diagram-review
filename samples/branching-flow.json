@@ -1,6 +1,7 @@
 {
   "slug": "branching-flow",
   "title": "Branching flow",
+  "tags": ["example", "flow"],
   "model": {
     "elements": [
       {
